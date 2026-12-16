@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "personal-knowledge-base"
+version = "0.1.0"
+description = "マルチプロバイダ対応の個人ナレッジベース（生ログ正本＋ハイブリッド検索＋Gemini Decision 2）"
+requires-python = ">=3.11"
+dependencies = [
+  "anthropic>=0.40.0",
+  "google-genai>=1.0.0",
+  "mcp>=1.2.0",
+  "numpy>=1.26.0",
+  "python-dotenv>=1.0.0",
+  "zstandard>=0.22.0",
+]
+
+[project.scripts]
+pkb = "pkb.cli:main"
+pkb-mcp = "pkb.mcp_server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
