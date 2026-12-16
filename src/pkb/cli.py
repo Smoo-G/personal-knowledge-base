@@ -6,7 +6,12 @@ from pathlib import Path
 
 from .db import DEFAULT_DB_PATH, connect
 from .env import load_project_env
-from .index import DEFAULT_EPISODE_MODEL, index_unprocessed
+from .index import (
+    DEFAULT_EPISODE_MODEL,
+    dump_unindexed_sessions,
+    index_unprocessed,
+    save_external_episodes,
+)
 from .ingest import ingest_recent
 from .search import get_episode_turns, search_personal_context
 
@@ -69,6 +74,13 @@ def main(argv: list[str] | None = None) -> int:
     p_ep.add_argument("--turn-start", type=int, default=None)
     p_ep.add_argument("--turn-end", type=int, default=None)
 
+    p_dump = sub.add_parser("dump-unindexed", help="未処理セッションを外部エージェント分割用にJSON出力")
+    p_dump.add_argument("--limit", type=int, default=10)
+
+    p_save = sub.add_parser("save-episodes", help="外部エージェントが生成したL1 JSONをEmbedding付与して保存")
+    p_save.add_argument("session_id", help="対象セッションID")
+    p_save.add_argument("--json-file", type=Path, required=True, help="エピソードJSON配列ファイル")
+
     sub.add_parser("stats", help="DBの統計を表示")
 
     args = parser.parse_args(argv)
@@ -107,6 +119,15 @@ def main(argv: list[str] | None = None) -> int:
             turn_start=args.turn_start,
             turn_end=args.turn_end,
         )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    if args.cmd == "dump-unindexed":
+        res = dump_unindexed_sessions(db_path=args.db, limit=args.limit)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    if args.cmd == "save-episodes":
+        eps = json.loads(args.json_file.read_text(encoding="utf-8"))
+        res = save_external_episodes(args.session_id, eps, db_path=args.db)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     return 1

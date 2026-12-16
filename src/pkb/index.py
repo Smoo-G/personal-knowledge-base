@@ -439,3 +439,97 @@ def index_unprocessed(
         "failed_count": len(failed),
         "failed": failed[:20],
     }
+
+
+def dump_unindexed_sessions(*, db_path: Path = DEFAULT_DB_PATH, limit: int = 10) -> list[dict]:
+    """Export unindexed sessions with pre-split windows so an external agent can segment them."""
+    conn = connect(db_path)
+    rows = conn.execute(
+        "SELECT * FROM sessions WHERE indexed_at IS NULL ORDER BY source_mtime DESC LIMIT ?",
+        (int(limit),),
+    ).fetchall()
+    out: list[dict] = []
+    for r in rows:
+        s = dict(r)
+        turns = [
+            dict(t)
+            for t in conn.execute(
+                "SELECT turn_index, timestamp, role, content FROM raw_turns WHERE session_id = ? ORDER BY turn_index ASC",
+                (s["session_id"],),
+            ).fetchall()
+        ]
+        if not turns:
+            continue
+        out.append(
+            {
+                "session_id": s["session_id"],
+                "provider": s["provider"],
+                "project": s["project"],
+                "model": s["model"],
+                "started_at": s["started_at"],
+                "turn_count": len(turns),
+                "windows": _split_turns_into_windows(turns),
+            }
+        )
+    conn.close()
+    return out
+
+
+def save_external_episodes(
+    session_id: str,
+    raw_eps: list[dict],
+    *,
+    db_path: Path = DEFAULT_DB_PATH,
+    gemini_api_key: str | None = None,
+    embed_model: str = DEFAULT_EMBED_MODEL,
+) -> dict:
+    """Save externally generated L1 episodes for a session and compute Gemini embeddings."""
+    load_project_env()
+    conn = connect(db_path)
+    s_row = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+    if s_row is None:
+        conn.close()
+        raise ValueError(f"Session not found: {session_id}")
+    session = dict(s_row)
+    max_idx = max(0, int(session["turn_count"]) - 1)
+    date_str = (session.get("started_at") or "")[:10]
+    short_sid = hashlib.sha1(session_id.encode("utf-8")).hexdigest()[:10]
+
+    episodes: list[dict] = []
+    embed_inputs: list[str] = []
+    for idx, item in enumerate(raw_eps, start=1):
+        if not isinstance(item, dict):
+            continue
+        ts = max(0, min(max_idx, int(item.get("turn_start", 0))))
+        te = max(ts, min(max_idx, int(item.get("turn_end", max_idx))))
+        title = str(item.get("title") or "").strip()[:80]
+        summary = str(item.get("summary") or "").strip()[:360]
+        if not title and not summary:
+            continue
+        ep_full = {
+            "ep_id": f"ep_{date_str.replace('-', '') or '00000000'}_{short_sid}_{idx:02d}",
+            "turn_start": ts,
+            "turn_end": te,
+            "date": date_str,
+            "project": session["project"],
+            "model": session["model"] or session["provider"],
+            "status": str(item.get("status") or "作業・実装").strip(),
+            "title": title or summary[:35],
+            "summary": summary or title,
+            "keywords": str(item.get("keywords") or "").strip(),
+        }
+        episodes.append(ep_full)
+        embed_inputs.append(
+            f"[{ep_full['project']} | {ep_full['status']}] {ep_full['title']}\n{ep_full['summary']}\n{ep_full['keywords']}"
+        )
+
+    if not episodes:
+        conn.close()
+        raise ValueError("有効なエピソードが1件もありません。")
+
+    gemini_client = _get_gemini_client(gemini_api_key)
+    vecs = embed_texts(gemini_client, embed_inputs, embed_model=embed_model, task_type="RETRIEVAL_DOCUMENT")
+    now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+    save_episodes(conn, session_id, episodes, vecs, embed_model, now_iso)
+    conn.close()
+    return {"session_id": session_id, "episodes_saved": len(episodes)}
