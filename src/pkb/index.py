@@ -156,8 +156,8 @@ def _call_segment_llm(
         def _req() -> list[dict]:
             resp = anthropic_client.messages.create(
                 model=episode_model,
-                max_tokens=4096,
-                temperature=0.1,
+                max_tokens=8192,
+                thinking={"type": "disabled"},
                 system=EPISODE_PROMPT,
                 messages=[{"role": "user", "content": prompt}],
             )
