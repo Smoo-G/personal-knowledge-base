@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -312,7 +313,7 @@ def _process_single_session(
         gemini_client=gemini_client,
     )
     date_str = (session.get("started_at") or "")[:10]
-    short_sid = re.sub(r"[^A-Za-z0-9]", "", session["session_id"].split(":")[-1])[:8]
+    short_sid = hashlib.sha1(session["session_id"].encode("utf-8")).hexdigest()[:10]
 
     episodes: list[dict] = []
     embed_inputs: list[str] = []
