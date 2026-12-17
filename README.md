@@ -5,7 +5,6 @@
 過去の試行錯誤・環境制約・設計判断・実測結果を、Web 検索と並列または設計経緯の確認時に MCP ツール経由でオンデマンドに参照できます。
 
 > アーキテクチャの詳細・パラメータ根拠・実装上の罠と再現ガイドは [DESIGN.md](./DESIGN.md) を参照してください。
-> 1枚図解は [architecture.html](./architecture.html) をブラウザで開くと FHD 1画面で確認できます。
 
 ---
 
@@ -23,19 +22,9 @@
 
 ## 全体構成
 
-```mermaid
-flowchart LR
-    LOGS["ローカル会話ログ<br/>Claude / Codex / Antigravity / ChatGPT"]
-    ING["pkb ingest<br/>正規化・マスク・差分判定"]
-    IDX["pkb index / 日次エージェント<br/>L1エピソード分割 + Embedding"]
-    DB[("SQLite 単一ファイル<br/>raw_turns / episodes_l1+FTS5 / episodes_vec")]
-    MCP["MCP Server<br/>FTS5+Vec(300件) → Decision 2 → 生ログ返却"]
-    AGENT["AI エージェント"]
+![個人ナレッジベース アーキテクチャ図解](./architecture.png)
 
-    LOGS --> ING --> DB
-    DB --> IDX --> DB
-    AGENT <--> MCP <--> DB
-```
+> 元のスタンドアロン HTML 版は [architecture.html](./architecture.html) にあります。
 
 ---
 
