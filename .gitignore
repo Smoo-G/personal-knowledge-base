@@ -4,6 +4,7 @@ __pycache__/
 data/*.sqlite
 data/*.sqlite-*
 data/*.db
+data/tmp_*.json
 .env
 *.egg-info/
 dist/

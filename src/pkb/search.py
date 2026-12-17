@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import os
 import re
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -151,26 +153,79 @@ def _extract_yes_prob(answer: object) -> float:
     return 0.0
 
 
+_JP_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{1,}|[ァ-ヶー]{2,}|[一-龥々]{2,}")
+
+
+def _extract_search_tokens(query: str) -> list[str]:
+    seen: set[str] = set()
+    tokens: list[str] = []
+    # 1. Whitespace/punctuation split tokens (keep short phrases intact if user separated them)
+    for raw in re.split(r"[\s　、。,./]+", query):
+        t = raw.strip().replace('"', "")
+        if len(t) >= 2 and t not in seen:
+            seen.add(t)
+            tokens.append(t)
+    # 2. Character-class segmented tokens so unspaced Japanese queries hit trigram/LIKE
+    for m in _JP_TOKEN_RE.finditer(query):
+        t = m.group(0).replace('"', "")
+        if len(t) >= 2 and t not in seen:
+            seen.add(t)
+            tokens.append(t)
+    return tokens[:12]
+
+
 def _fts_search(conn, query: str, limit: int) -> list[str]:
-    tokens = [t for t in re.split(r"[\s　、。,./\-_]+", query) if len(t) >= 2]
+    tokens = _extract_search_tokens(query)
     if not tokens:
         return []
-    fts_query = " OR ".join(f'"{t.replace(chr(34), "")}"' for t in tokens[:10])
-    try:
-        rows = conn.execute(
-            "SELECT ep_id FROM episodes_fts WHERE episodes_fts MATCH ? ORDER BY bm25(episodes_fts) LIMIT ?",
-            (fts_query, limit),
-        ).fetchall()
-        return [r["ep_id"] for r in rows]
-    except Exception:
-        return []
+    trigram_tokens = [t for t in tokens if len(t) >= 3]
+    ids: list[str] = []
+    seen: set[str] = set()
+    if trigram_tokens:
+        fts_query = " OR ".join(f'"{t}"' for t in trigram_tokens[:10])
+        try:
+            rows = conn.execute(
+                "SELECT ep_id FROM episodes_fts WHERE episodes_fts MATCH ? ORDER BY bm25(episodes_fts) LIMIT ?",
+                (fts_query, limit),
+            ).fetchall()
+            for r in rows:
+                eid = r["ep_id"]
+                if eid not in seen:
+                    seen.add(eid)
+                    ids.append(eid)
+        except Exception:
+            pass
+
+    # Supplement with LIKE for 2-char Japanese/ASCII tokens (FTS5 trigram cannot match <3 chars)
+    short_tokens = [t for t in tokens if len(t) == 2]
+    if short_tokens and len(ids) < limit:
+        clauses = []
+        params: list[object] = []
+        for t in short_tokens[:6]:
+            like = f"%{t}%"
+            clauses.append("(title LIKE ? OR summary LIKE ? OR keywords LIKE ?)")
+            params.extend([like, like, like])
+        params.append(limit - len(ids))
+        try:
+            rows = conn.execute(
+                f"SELECT ep_id FROM episodes_l1 WHERE {' OR '.join(clauses)} ORDER BY date DESC LIMIT ?",
+                params,
+            ).fetchall()
+            for r in rows:
+                eid = r["ep_id"]
+                if eid not in seen:
+                    seen.add(eid)
+                    ids.append(eid)
+        except Exception:
+            pass
+    return ids
 
 
-def _vec_search(conn, query_vec: np.ndarray, limit: int) -> list[str]:
-    ep_ids, mat = load_all_vectors(conn)
+def _vec_search(conn, query_vec: np.ndarray, limit: int, *, embed_model: str | None = None) -> list[str]:
+    q = np.asarray(query_vec, dtype=np.float32)
+    ep_ids, mat = load_all_vectors(conn, model=embed_model, dims=int(q.shape[0]))
     if not ep_ids or mat.size == 0:
         return []
-    q = np.asarray(query_vec, dtype=np.float32)
     norm = np.linalg.norm(q)
     if norm > 0:
         q = q / norm
@@ -220,10 +275,14 @@ def hybrid_prefilter(
 
     vec_ids: list[str] = []
     if key:
-        embed_client = genai.Client(api_key=key)
-        q_vecs = embed_texts(embed_client, [query], embed_model=embed_model, task_type="RETRIEVAL_QUERY")
-        if q_vecs:
-            vec_ids = _vec_search(conn, q_vecs[0], limit=top_k)
+        try:
+            embed_client = genai.Client(api_key=key)
+            q_vecs = embed_texts(embed_client, [query], embed_model=embed_model, task_type="RETRIEVAL_QUERY")
+            if q_vecs:
+                vec_ids = _vec_search(conn, q_vecs[0], limit=top_k, embed_model=embed_model)
+        except Exception:
+            # Fall back to FTS-only if embedding API is temporarily unavailable
+            vec_ids = []
 
     rrf: dict[str, float] = {}
     for rank, ep_id in enumerate(fts_ids, start=1):
@@ -240,11 +299,22 @@ def hybrid_prefilter(
     return [dict(ep_map[eid]) for eid in ranked_ids if eid in ep_map]
 
 
+def _episode_content_fingerprint(raw_turns: list[dict]) -> str:
+    """Fingerprint an episode's raw turns to deduplicate resume/fork copies in search results."""
+    if not raw_turns:
+        return ""
+    first = str(raw_turns[0].get("content", "")).strip()[:300]
+    last = str(raw_turns[-1].get("content", "")).strip()[:300]
+    sig = f"{len(raw_turns)}|{first}|{last}"
+    return hashlib.sha1(sig.encode("utf-8")).hexdigest()
+
+
 def search_personal_context(
     query: str,
     *,
     db_path: Path = DEFAULT_DB_PATH,
     api_key: str | None = None,
+    # Core design: Gemini Decision 2 (262K context, $0 output, ~200ms) scores up to 300 prefiltered L1 cards (~¥0.45/query)
     top_k: int = 300,
     threshold: float = 0.7,
     max_results: int = 5,
@@ -254,63 +324,97 @@ def search_personal_context(
     load_project_env()
     today = dt.date.today()
     conn = connect(db_path)
-    candidates = hybrid_prefilter(conn, query, api_key=api_key, top_k=top_k)
-    if not candidates:
-        conn.close()
-        return {"today": today.isoformat(), "query": query, "prefiltered": 0, "accepted": [], "top_scores": []}
+    try:
+        candidates = hybrid_prefilter(conn, query, api_key=api_key, top_k=top_k)
+        if not candidates:
+            return {"today": today.isoformat(), "query": query, "prefiltered": 0, "accepted": [], "top_scores": []}
 
-    active_decider = decider or GeminiDecision2Decider(api_key=api_key)
-    scores = active_decider.score_candidates(query, candidates)
-    ep_map = {c["ep_id"]: c for c in candidates}
+        ep_map = {c["ep_id"]: c for c in candidates}
+        fallback_mode: str | None = None
+        scores: list[DecisionScore] = []
+        active_decider = decider or GeminiDecision2Decider(api_key=api_key)
+        last_err: Exception | None = None
+        for attempt in range(2):
+            try:
+                scores = active_decider.score_candidates(query, candidates)
+                last_err = None
+                break
+            except Exception as exc:
+                last_err = exc
+                if attempt == 0:
+                    time.sleep(1.0)
 
-    accepted: list[dict] = []
-    for s in scores:
-        if s.max_score < threshold:
-            continue
-        if len(accepted) >= max_results:
-            break
-        ep = dict(ep_map[s.ep_id])
-        ep["days_ago"] = _compute_days_ago(ep.get("date", ""), today=today)
-        raw_turns_full = [
-            dict(r)
-            for r in fetch_turns_range(conn, ep["session_id"], int(ep["turn_start"]), int(ep["turn_end"]), pad=1)
-        ]
-        raw_turns, truncated = _trim_turns(raw_turns_full, max_chars=max_chars_per_episode)
-        accepted.append(
-            {
-                "episode": ep,
-                "scores": {
-                    "failure_or_retreat": round(s.failure_or_retreat, 4),
-                    "decision_or_constraint": round(s.decision_or_constraint, 4),
-                    "concrete_finding": round(s.concrete_finding, 4),
+        if last_err is not None:
+            # Graceful fallback to RRF ranking when Decider API is unavailable
+            fallback_mode = f"rrf_fallback ({type(last_err).__name__})"
+            scores = [
+                DecisionScore(
+                    ep_id=c["ep_id"],
+                    failure_or_retreat=0.0,
+                    decision_or_constraint=1.0,
+                    concrete_finding=0.0,
+                )
+                for c in candidates[: max_results * 3]
+            ]
+
+        accepted: list[dict] = []
+        seen_fingerprints: set[str] = set()
+        for s in scores:
+            if fallback_mode is None and s.max_score < threshold:
+                continue
+            if len(accepted) >= max_results:
+                break
+            ep = dict(ep_map[s.ep_id])
+            ep["days_ago"] = _compute_days_ago(ep.get("date", ""), today=today)
+            raw_turns_full = [
+                dict(r)
+                for r in fetch_turns_range(conn, ep["session_id"], int(ep["turn_start"]), int(ep["turn_end"]), pad=1)
+            ]
+            fp = _episode_content_fingerprint(raw_turns_full)
+            if fp and fp in seen_fingerprints:
+                continue
+            if fp:
+                seen_fingerprints.add(fp)
+            raw_turns, truncated = _trim_turns(raw_turns_full, max_chars=max_chars_per_episode)
+            accepted.append(
+                {
+                    "episode": ep,
+                    "scores": {
+                        "failure_or_retreat": round(s.failure_or_retreat, 4),
+                        "decision_or_constraint": round(s.decision_or_constraint, 4),
+                        "concrete_finding": round(s.concrete_finding, 4),
+                        "max": round(s.max_score, 4),
+                    },
+                    "raw_turns": raw_turns,
+                    "truncated": truncated,
+                    "total_turns_in_episode": len(raw_turns_full),
+                }
+            )
+
+        res: dict = {
+            "today": today.isoformat(),
+            "query": query,
+            "prefiltered": len(candidates),
+            "accepted": accepted,
+            "top_scores": [
+                {
+                    "ep_id": s.ep_id,
+                    "date": ep_map[s.ep_id].get("date", ""),
+                    "days_ago": _compute_days_ago(ep_map[s.ep_id].get("date", ""), today=today),
+                    "title": ep_map[s.ep_id]["title"],
                     "max": round(s.max_score, 4),
-                },
-                "raw_turns": raw_turns,
-                "truncated": truncated,
-                "total_turns_in_episode": len(raw_turns_full),
-            }
-        )
-
-    conn.close()
-    return {
-        "today": today.isoformat(),
-        "query": query,
-        "prefiltered": len(candidates),
-        "accepted": accepted,
-        "top_scores": [
-            {
-                "ep_id": s.ep_id,
-                "date": ep_map[s.ep_id].get("date", ""),
-                "days_ago": _compute_days_ago(ep_map[s.ep_id].get("date", ""), today=today),
-                "title": ep_map[s.ep_id]["title"],
-                "max": round(s.max_score, 4),
-                "fail": round(s.failure_or_retreat, 4),
-                "dec": round(s.decision_or_constraint, 4),
-                "find": round(s.concrete_finding, 4),
-            }
-            for s in scores[:10]
-        ],
-    }
+                    "fail": round(s.failure_or_retreat, 4),
+                    "dec": round(s.decision_or_constraint, 4),
+                    "find": round(s.concrete_finding, 4),
+                }
+                for s in scores[:10]
+            ],
+        }
+        if fallback_mode:
+            res["fallback"] = fallback_mode
+        return res
+    finally:
+        conn.close()
 
 
 def get_episode_turns(

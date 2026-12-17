@@ -8,11 +8,12 @@ from .db import DEFAULT_DB_PATH, connect
 from .env import load_project_env
 from .index import (
     DEFAULT_EPISODE_MODEL,
+    dump_session_window,
     dump_unindexed_sessions,
     index_unprocessed,
     save_external_episodes,
 )
-from .ingest import ingest_recent
+from .ingest import ingest_recent, redact_all_turns
 from .search import get_episode_turns, search_personal_context
 
 
@@ -31,6 +32,7 @@ def cmd_stats(db_path: Path) -> None:
                 "db_path": str(db_path),
                 "sessions_total": s_tot,
                 "sessions_indexed": s_idx,
+                "sessions_unindexed": s_tot - s_idx,
                 "raw_turns": t_tot,
                 "episodes_l1": e_tot,
                 "episodes_vec": v_tot,
@@ -74,12 +76,20 @@ def main(argv: list[str] | None = None) -> int:
     p_ep.add_argument("--turn-start", type=int, default=None)
     p_ep.add_argument("--turn-end", type=int, default=None)
 
-    p_dump = sub.add_parser("dump-unindexed", help="未処理セッションを外部エージェント分割用にJSON出力")
+    p_dump = sub.add_parser("dump-unindexed", help="未処理セッション一覧を外部エージェント分割用にJSON出力")
     p_dump.add_argument("--limit", type=int, default=10)
+    p_dump.add_argument("--include-windows", action="store_true", help="各セッションのwindows本文も含める")
+
+    p_win = sub.add_parser("dump-window", help="指定セッションの特定window本文を取得")
+    p_win.add_argument("session_id", help="対象セッションID")
+    p_win.add_argument("window_index", type=int, help="0始まりのwindow番号")
 
     p_save = sub.add_parser("save-episodes", help="外部エージェントが生成したL1 JSONをEmbedding付与して保存")
     p_save.add_argument("session_id", help="対象セッションID")
     p_save.add_argument("--json-file", type=Path, required=True, help="エピソードJSON配列ファイル")
+    p_save.add_argument("--expected-turn-count", type=int, default=None, help="期待するturn_count（不一致なら拒否）")
+
+    sub.add_parser("redact", help="既存DBの raw_turns / episodes_l1 に最新のシークレットマスクを再適用")
 
     sub.add_parser("stats", help="DBの統計を表示")
 
@@ -122,12 +132,29 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     if args.cmd == "dump-unindexed":
-        res = dump_unindexed_sessions(db_path=args.db, limit=args.limit)
+        res = dump_unindexed_sessions(
+            db_path=args.db,
+            limit=args.limit,
+            include_windows=args.include_windows,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    if args.cmd == "dump-window":
+        res = dump_session_window(args.session_id, args.window_index, db_path=args.db)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     if args.cmd == "save-episodes":
-        eps = json.loads(args.json_file.read_text(encoding="utf-8"))
-        res = save_external_episodes(args.session_id, eps, db_path=args.db)
+        eps = json.loads(args.json_file.read_text(encoding="utf-8-sig"))
+        res = save_external_episodes(
+            args.session_id,
+            eps,
+            db_path=args.db,
+            expected_turn_count=args.expected_turn_count,
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    if args.cmd == "redact":
+        res = redact_all_turns(db_path=args.db)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     return 1

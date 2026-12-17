@@ -90,12 +90,29 @@ def upsert_session_with_turns(
     started_at: str,
     turns: list[dict],
 ) -> bool:
-    """Insert or update a session if source_mtime changed. Returns True if written."""
+    """Insert or update a session if source_mtime and content changed. Returns True if written."""
     row = conn.execute(
-        "SELECT source_mtime FROM sessions WHERE session_id = ?", (session_id,)
+        "SELECT source_mtime, turn_count FROM sessions WHERE session_id = ?", (session_id,)
     ).fetchone()
     if row is not None and abs(float(row["source_mtime"]) - source_mtime) < 1e-3:
         return False
+
+    # If turn count matches, verify whether normalized content actually changed before wiping episodes
+    if row is not None and int(row["turn_count"]) == len(turns):
+        existing = conn.execute(
+            "SELECT role, content FROM raw_turns WHERE session_id = ? ORDER BY turn_index ASC",
+            (session_id,),
+        ).fetchall()
+        if len(existing) == len(turns) and all(
+            e["role"] == t["role"] and e["content"] == t["content"]
+            for e, t in zip(existing, turns)
+        ):
+            with conn:
+                conn.execute(
+                    "UPDATE sessions SET source_path = ?, source_mtime = ? WHERE session_id = ?",
+                    (source_path, source_mtime, session_id),
+                )
+            return False
 
     with conn:
         conn.execute("DELETE FROM episodes_fts WHERE ep_id IN (SELECT ep_id FROM episodes_l1 WHERE session_id = ?)", (session_id,))
@@ -138,6 +155,10 @@ def save_episodes(
     embed_model: str,
     indexed_at: str,
 ) -> None:
+    if embeddings is not None and len(embeddings) != len(episodes):
+        raise ValueError(
+            f"Embedding count mismatch for {session_id}: episodes={len(episodes)}, embeddings={len(embeddings)}"
+        )
     with conn:
         conn.execute(
             "DELETE FROM episodes_fts WHERE ep_id IN (SELECT ep_id FROM episodes_l1 WHERE session_id = ?)",
@@ -214,16 +235,69 @@ def fetch_turns_range(
     ).fetchall()
 
 
-def load_all_vectors(conn: sqlite3.Connection) -> tuple[list[str], np.ndarray]:
-    rows = conn.execute("SELECT ep_id, dims, embedding FROM episodes_vec").fetchall()
+_VEC_CACHE: dict[tuple, tuple[list[str], np.ndarray]] = {}
+
+
+def load_all_vectors(
+    conn: sqlite3.Connection,
+    *,
+    model: str | None = None,
+    dims: int | None = None,
+) -> tuple[list[str], np.ndarray]:
+    db_rows = conn.execute("PRAGMA database_list").fetchall()
+    db_file = db_rows[0]["file"] if db_rows else ""
+    if model:
+        cnt, max_rid = conn.execute(
+            "SELECT COUNT(*), COALESCE(MAX(rowid), 0) FROM episodes_vec WHERE model = ?",
+            (model,),
+        ).fetchone()
+    else:
+        cnt, max_rid = conn.execute(
+            "SELECT COUNT(*), COALESCE(MAX(rowid), 0) FROM episodes_vec"
+        ).fetchone()
+
+    cache_key = (db_file, model, dims, int(cnt), int(max_rid))
+    if db_file and cache_key in _VEC_CACHE:
+        return _VEC_CACHE[cache_key]
+
+    if model:
+        rows = conn.execute(
+            "SELECT ep_id, dims, embedding FROM episodes_vec WHERE model = ?", (model,)
+        ).fetchall()
+    else:
+        rows = conn.execute("SELECT ep_id, dims, embedding FROM episodes_vec").fetchall()
     if not rows:
         return [], np.empty((0, 0), dtype=np.float32)
+
+    target_dims = dims
+    if target_dims is None:
+        dim_counts: dict[int, int] = {}
+        for r in rows:
+            d = int(r["dims"])
+            if d > 0:
+                dim_counts[d] = dim_counts.get(d, 0) + 1
+        if not dim_counts:
+            return [], np.empty((0, 0), dtype=np.float32)
+        target_dims = max(dim_counts.items(), key=lambda kv: kv[1])[0]
+
     ids: list[str] = []
     vecs: list[np.ndarray] = []
     for r in rows:
+        vec = np.frombuffer(r["embedding"], dtype=np.float32)
+        if vec.shape[0] != target_dims:
+            continue
         ids.append(r["ep_id"])
-        vecs.append(np.frombuffer(r["embedding"], dtype=np.float32))
-    return ids, np.vstack(vecs)
+        vecs.append(vec)
+    if not vecs:
+        return [], np.empty((0, 0), dtype=np.float32)
+
+    result = (ids, np.vstack(vecs))
+    if db_file:
+        # Keep cache bounded to recent keys
+        if len(_VEC_CACHE) > 4:
+            _VEC_CACHE.clear()
+        _VEC_CACHE[cache_key] = result
+    return result
 
 
 def fetch_episodes_by_ids(conn: sqlite3.Connection, ep_ids: Iterable[str]) -> dict[str, sqlite3.Row]:

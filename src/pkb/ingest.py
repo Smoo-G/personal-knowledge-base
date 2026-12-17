@@ -16,11 +16,33 @@ DEFAULT_CHATGPT_EXPORT = Path(r"C:\workbench\archive\gpt-chat-export\conversatio
 
 SECRET_PATTERNS = [
     (re.compile(r"sk-[A-Za-z0-9_-]{20,}"), "[REDACTED_KEY]"),
+    (re.compile(r"sk_(?:live|test)_[A-Za-z0-9]{16,}"), "[REDACTED_KEY]"),
     (re.compile(r"AIza[0-9A-Za-z_-]{30,}"), "[REDACTED_GOOGLE_KEY]"),
-    (re.compile(r"ghp_[A-Za-z0-9]{20,}"), "[REDACTED_GH_TOKEN]"),
+    (re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"), "[REDACTED_GH_TOKEN]"),
+    (re.compile(r"github_pat_[A-Za-z0-9_]{20,}"), "[REDACTED_GH_TOKEN]"),
+    (re.compile(r"GHSAT0[A-Za-z0-9_-]{20,}"), "[REDACTED_GH_TOKEN]"),
+    (re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"), "[REDACTED_SLACK_TOKEN]"),
+    (re.compile(r"ya29\.[0-9A-Za-z_-]{20,}"), "[REDACTED_GOOGLE_TOKEN]"),
+    (re.compile(r"hf_[A-Za-z0-9]{20,}"), "[REDACTED_HF_TOKEN]"),
+    (re.compile(r"npm_[A-Za-z0-9]{20,}"), "[REDACTED_NPM_TOKEN]"),
     (re.compile(r"AKIA[0-9A-Z]{16}"), "[REDACTED_AWS_KEY]"),
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"), "[REDACTED_PRIVATE_KEY]"),
+    (re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{16,}"), "Bearer [REDACTED_TOKEN]"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), "[REDACTED_JWT]"),
+    (
+        re.compile(r"(?i)\b(token|password|passwd|secret|api[_-]?key)\s*=\s*['\"]?([A-Za-z0-9._~+/=-]{8,})['\"]?"),
+        r"\1=[REDACTED]",
+    ),
 ]
+
+DAILY_PKB_TASK_PREFIX = "C:\\workbench\\projects\\personal-knowledge-base の個人ナレッジベースを日次差分更新してください"
+CODEX_SKIP_USER_PREFIXES = (
+    "# AGENTS.md instructions",
+    "<INSTRUCTIONS>",
+    "<environment_context>",
+    "<permissions instructions>",
+    "<turn_aborted>",
+)
 
 CLAUDE_STRIP_TAGS = ("system-reminder", "command-message", "local-command-caveat")
 CLAUDE_SKIP_PREFIXES = ("<local-command-stdout>", "<local-command-stderr>", "<bash-stdout>", "<bash-stderr>")
@@ -31,6 +53,10 @@ AGY_STRIP_BLOCKS = re.compile(
     re.S,
 )
 AGY_CITATIONS_BLOCK = re.compile(r"<assistant_citations>.*?</assistant_citations>", re.S)
+CODEX_BRANCH_SUFFIX_RE = re.compile(
+    r"_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\.jsonl(?:\.zst)?$)",
+    re.I,
+)
 
 
 def redact_secrets(text: str) -> str:
@@ -199,6 +225,8 @@ def parse_antigravity_session(path: Path) -> tuple[dict, list[dict]]:
 
 
 def parse_codex_session(path: Path) -> tuple[dict, list[dict]]:
+    m_branch = CODEX_BRANCH_SUFFIX_RE.search(path.name)
+    branch_suffix = m_branch.group(0) if m_branch else ""
     meta = {
         "session_id": f"codex:{path.stem}",
         "provider": "codex",
@@ -217,7 +245,8 @@ def parse_codex_session(path: Path) -> tuple[dict, list[dict]]:
             meta["started_at"] = ts
         if t == "session_meta":
             if p.get("id") or p.get("session_id"):
-                meta["session_id"] = f"codex:{p.get('id') or p.get('session_id')}"
+                base_id = str(p.get("id") or p.get("session_id"))
+                meta["session_id"] = f"codex:{base_id}{branch_suffix}"
             if p.get("cwd"):
                 meta["project"] = _infer_project_from_cwd(p.get("cwd"))
             continue
@@ -235,7 +264,7 @@ def parse_codex_session(path: Path) -> tuple[dict, list[dict]]:
             if isinstance(b, dict) and b.get("type") in ("input_text", "output_text")
         ]
         body = "\n\n".join(x.strip() for x in texts if x and x.strip())
-        if role == "user" and body.startswith(("# AGENTS.md instructions", "<INSTRUCTIONS>")):
+        if role == "user" and body.startswith(CODEX_SKIP_USER_PREFIXES):
             continue
         if body:
             turns.append({"role": role, "content": redact_secrets(body), "timestamp": ts})
@@ -314,7 +343,7 @@ def parse_chatgpt_export(path: Path) -> list[tuple[dict, list[dict]]]:
         if len(merged) < 2:
             continue
 
-        title = str(conv.get("title") or "").strip()
+        title = redact_secrets(str(conv.get("title") or "").strip())
         if title:
             merged[0]["content"] = f"[ChatGPT会話タイトル: {title}]\n\n" + merged[0]["content"]
 
@@ -363,11 +392,23 @@ def discover_sources() -> list[tuple[str, Path]]:
     codex_root = HOME / ".codex"
     if codex_root.exists():
         for p in codex_root.rglob("rollout-*.jsonl*"):
+            if "tmp" in p.relative_to(codex_root).parts:
+                continue
             found.append(("codex", p))
 
-    # Newest first
-    found.sort(key=lambda item: item[1].stat().st_mtime, reverse=True)
-    return found
+    # Newest first (ignore files removed between rglob and stat)
+    with_mtime: list[tuple[float, str, Path]] = []
+    for prov, p in found:
+        try:
+            with_mtime.append((p.stat().st_mtime, prov, p))
+        except OSError:
+            continue
+    with_mtime.sort(key=lambda item: item[0], reverse=True)
+    return [(prov, p) for _, prov, p in with_mtime]
+
+
+def _is_pkb_daily_task_session(turns: list[dict]) -> bool:
+    return bool(turns and turns[0].get("role") == "user" and str(turns[0].get("content", "")).lstrip().startswith(DAILY_PKB_TASK_PREFIX))
 
 
 def ingest_recent(
@@ -382,14 +423,32 @@ def ingest_recent(
     if providers:
         sources = [s for s in sources if s[0] in providers]
 
+    # Preload known source_path -> (source_mtime, session_id) to skip unchanged files before parsing
+    known_by_path: dict[str, tuple[float, str]] = {}
+    for r in conn.execute("SELECT source_path, source_mtime, session_id FROM sessions").fetchall():
+        known_by_path[str(r["source_path"])] = (float(r["source_mtime"]), str(r["session_id"]))
+
     processed = 0
     written = 0
     skipped = 0
     empty = 0
+    seen_session_ids: set[str] = set()
 
     for provider, path in sources:
         if limit is not None and processed >= limit:
             break
+        path_str = str(path)
+        if path_str in known_by_path:
+            try:
+                cur_mtime = path.stat().st_mtime
+            except OSError:
+                continue
+            saved_mtime, saved_sid = known_by_path[path_str]
+            if abs(saved_mtime - cur_mtime) < 1e-3:
+                seen_session_ids.add(saved_sid)
+                processed += 1
+                skipped += 1
+                continue
         try:
             if provider == "claude":
                 meta, turns = parse_claude_session(path)
@@ -402,9 +461,15 @@ def ingest_recent(
         except Exception:
             continue
 
-        if len(turns) < 2:
+        if len(turns) < 2 or _is_pkb_daily_task_session(turns):
             empty += 1
             continue
+
+        sid = meta["session_id"]
+        if sid in seen_session_ids:
+            skipped += 1
+            continue
+        seen_session_ids.add(sid)
 
         processed += 1
         did_write = upsert_session_with_turns(conn, turns=turns, **meta)
@@ -416,18 +481,73 @@ def ingest_recent(
     include_chatgpt = (providers is None) or ("chatgpt_export" in providers)
     if include_chatgpt and chatgpt_export_path and chatgpt_export_path.exists():
         if limit is None or processed < limit:
-            try:
-                for meta, turns in parse_chatgpt_export(chatgpt_export_path):
-                    if limit is not None and processed >= limit:
-                        break
-                    processed += 1
-                    did_write = upsert_session_with_turns(conn, turns=turns, **meta)
-                    if did_write:
-                        written += 1
-                    else:
-                        skipped += 1
-            except Exception:
-                pass
+            # Skip re-parsing the large conversations.json if already ingested and file mtime predates latest indexed_at
+            cg_row = conn.execute(
+                "SELECT COUNT(*) AS cnt, MAX(indexed_at) AS max_idx FROM sessions WHERE provider = 'chatgpt_export' AND source_path = ?",
+                (str(chatgpt_export_path),),
+            ).fetchone()
+            skip_cg = False
+            if cg_row and int(cg_row["cnt"]) > 0 and cg_row["max_idx"]:
+                try:
+                    file_dt = dt.datetime.fromtimestamp(chatgpt_export_path.stat().st_mtime, tz=dt.timezone.utc)
+                    idx_dt = dt.datetime.fromisoformat(str(cg_row["max_idx"]))
+                    if idx_dt.tzinfo is None:
+                        idx_dt = idx_dt.replace(tzinfo=dt.timezone.utc)
+                    if file_dt <= idx_dt:
+                        skip_cg = True
+                        processed += int(cg_row["cnt"])
+                        skipped += int(cg_row["cnt"])
+                except Exception:
+                    skip_cg = False
+            if not skip_cg:
+                try:
+                    for meta, turns in parse_chatgpt_export(chatgpt_export_path):
+                        if limit is not None and processed >= limit:
+                            break
+                        sid = meta["session_id"]
+                        if sid in seen_session_ids:
+                            skipped += 1
+                            continue
+                        seen_session_ids.add(sid)
+                        processed += 1
+                        did_write = upsert_session_with_turns(conn, turns=turns, **meta)
+                        if did_write:
+                            written += 1
+                        else:
+                            skipped += 1
+                except Exception:
+                    pass
 
     conn.close()
     return {"processed": processed, "written": written, "skipped": skipped, "empty": empty}
+
+
+def redact_all_turns(*, db_path: Path = DEFAULT_DB_PATH) -> dict:
+    """Re-apply SECRET_PATTERNS to all existing raw_turns and episodes_l1 in SQLite."""
+    conn = connect(db_path)
+    turns_updated = 0
+    eps_updated = 0
+    with conn:
+        for r in conn.execute("SELECT id, content FROM raw_turns").fetchall():
+            old = r["content"]
+            new = redact_secrets(old)
+            if new != old:
+                conn.execute("UPDATE raw_turns SET content = ? WHERE id = ?", (new, r["id"]))
+                turns_updated += 1
+        for r in conn.execute("SELECT ep_id, title, summary, keywords, project FROM episodes_l1").fetchall():
+            nt = redact_secrets(r["title"])
+            ns = redact_secrets(r["summary"])
+            nk = redact_secrets(r["keywords"])
+            if nt != r["title"] or ns != r["summary"] or nk != r["keywords"]:
+                conn.execute(
+                    "UPDATE episodes_l1 SET title = ?, summary = ?, keywords = ? WHERE ep_id = ?",
+                    (nt, ns, nk, r["ep_id"]),
+                )
+                conn.execute("DELETE FROM episodes_fts WHERE ep_id = ?", (r["ep_id"],))
+                conn.execute(
+                    "INSERT INTO episodes_fts (ep_id, title, summary, keywords, project) VALUES (?, ?, ?, ?, ?)",
+                    (r["ep_id"], nt, ns, nk, r["project"]),
+                )
+                eps_updated += 1
+    conn.close()
+    return {"raw_turns_redacted": turns_updated, "episodes_redacted": eps_updated}

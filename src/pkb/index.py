@@ -100,21 +100,26 @@ def _get_anthropic_client(api_key: str | None = None) -> anthropic.Anthropic:
     return anthropic.Anthropic(api_key=key)
 
 
+ALLOWED_STATUSES = {"採用・決定", "失敗・撤退", "調査・比較", "作業・実装", "相談・保留"}
+
+
 def _split_turns_into_windows(
     turns: list[dict],
     *,
     max_chars_per_turn: int = 1500,
-    window_max_chars: int = 30000,
+    window_max_chars: int = 20000,
     overlap_turns: int = 2,
 ) -> list[str]:
     """Split a session's turns into overlapping text windows so long sessions are never truncated."""
     formatted: list[str] = []
+    head_len = int(max_chars_per_turn * 2 // 3)
+    tail_len = max_chars_per_turn - head_len
     for t in turns:
         idx = t["turn_index"]
         role = "U" if t["role"] == "user" else "A"
         body = str(t["content"]).strip()
         if len(body) > max_chars_per_turn:
-            body = body[:max_chars_per_turn] + " ...(省略)"
+            body = body[:head_len] + "\n...(中略)...\n" + body[-tail_len:]
         formatted.append(f"[T{idx}] {role}: {body}")
 
     windows: list[str] = []
@@ -441,11 +446,16 @@ def index_unprocessed(
     }
 
 
-def dump_unindexed_sessions(*, db_path: Path = DEFAULT_DB_PATH, limit: int = 10) -> list[dict]:
-    """Export unindexed sessions with pre-split windows so an external agent can segment them."""
+def dump_unindexed_sessions(
+    *,
+    db_path: Path = DEFAULT_DB_PATH,
+    limit: int = 10,
+    include_windows: bool = False,
+) -> list[dict]:
+    """Export unindexed sessions (oldest first). By default returns metadata only; use dump_session_window for text."""
     conn = connect(db_path)
     rows = conn.execute(
-        "SELECT * FROM sessions WHERE indexed_at IS NULL ORDER BY source_mtime DESC LIMIT ?",
+        "SELECT * FROM sessions WHERE indexed_at IS NULL ORDER BY source_mtime ASC LIMIT ?",
         (int(limit),),
     ).fetchall()
     out: list[dict] = []
@@ -460,19 +470,56 @@ def dump_unindexed_sessions(*, db_path: Path = DEFAULT_DB_PATH, limit: int = 10)
         ]
         if not turns:
             continue
-        out.append(
-            {
-                "session_id": s["session_id"],
-                "provider": s["provider"],
-                "project": s["project"],
-                "model": s["model"],
-                "started_at": s["started_at"],
-                "turn_count": len(turns),
-                "windows": _split_turns_into_windows(turns),
-            }
-        )
+        windows = _split_turns_into_windows(turns)
+        item = {
+            "session_id": s["session_id"],
+            "provider": s["provider"],
+            "project": s["project"],
+            "model": s["model"],
+            "started_at": s["started_at"],
+            "turn_count": len(turns),
+            "window_count": len(windows),
+            "total_chars": sum(len(w) for w in windows),
+        }
+        if include_windows:
+            item["windows"] = windows
+        out.append(item)
     conn.close()
     return out
+
+
+def dump_session_window(
+    session_id: str,
+    window_index: int,
+    *,
+    db_path: Path = DEFAULT_DB_PATH,
+) -> dict:
+    """Return a single pre-split text window for a session so agents can read full text within output limits."""
+    conn = connect(db_path)
+    s_row = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+    if s_row is None:
+        conn.close()
+        raise ValueError(f"Session not found: {session_id}")
+    turns = [
+        dict(t)
+        for t in conn.execute(
+            "SELECT turn_index, timestamp, role, content FROM raw_turns WHERE session_id = ? ORDER BY turn_index ASC",
+            (session_id,),
+        ).fetchall()
+    ]
+    conn.close()
+    windows = _split_turns_into_windows(turns)
+    if window_index < 0 or window_index >= len(windows):
+        raise ValueError(
+            f"window_index {window_index} out of range (0..{max(0, len(windows) - 1)}) for {session_id}"
+        )
+    return {
+        "session_id": session_id,
+        "turn_count": len(turns),
+        "window_index": window_index,
+        "window_count": len(windows),
+        "text": windows[window_index],
+    }
 
 
 def save_external_episodes(
@@ -482,8 +529,9 @@ def save_external_episodes(
     db_path: Path = DEFAULT_DB_PATH,
     gemini_api_key: str | None = None,
     embed_model: str = DEFAULT_EMBED_MODEL,
+    expected_turn_count: int | None = None,
 ) -> dict:
-    """Save externally generated L1 episodes for a session and compute Gemini embeddings."""
+    """Validate and save externally generated L1 episodes for a session with Gemini embeddings."""
     load_project_env()
     conn = connect(db_path)
     s_row = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
@@ -491,21 +539,47 @@ def save_external_episodes(
         conn.close()
         raise ValueError(f"Session not found: {session_id}")
     session = dict(s_row)
-    max_idx = max(0, int(session["turn_count"]) - 1)
+    turn_count = int(session["turn_count"])
+    if expected_turn_count is not None and turn_count != int(expected_turn_count):
+        conn.close()
+        raise ValueError(
+            f"turn_count mismatch for {session_id}: expected={expected_turn_count}, actual={turn_count}"
+        )
+    max_idx = max(0, turn_count - 1)
     date_str = (session.get("started_at") or "")[:10]
     short_sid = hashlib.sha1(session_id.encode("utf-8")).hexdigest()[:10]
+
+    if not isinstance(raw_eps, list) or not raw_eps:
+        conn.close()
+        raise ValueError("エピソードJSONは1件以上の配列である必要があります。")
 
     episodes: list[dict] = []
     embed_inputs: list[str] = []
     for idx, item in enumerate(raw_eps, start=1):
         if not isinstance(item, dict):
-            continue
-        ts = max(0, min(max_idx, int(item.get("turn_start", 0))))
-        te = max(ts, min(max_idx, int(item.get("turn_end", max_idx))))
+            conn.close()
+            raise ValueError(f"エピソード[{idx}]がオブジェクトではありません。")
+        if "turn_start" not in item or "turn_end" not in item:
+            conn.close()
+            raise ValueError(f"エピソード[{idx}]に turn_start / turn_end がありません。")
+        ts = int(item["turn_start"])
+        te = int(item["turn_end"])
+        if ts < 0 or te > max_idx or ts > te:
+            conn.close()
+            raise ValueError(
+                f"エピソード[{idx}]のターン範囲が不正です: {ts}..{te} (許容: 0..{max_idx})"
+            )
+        status = str(item.get("status") or "").strip()
+        if status not in ALLOWED_STATUSES:
+            conn.close()
+            raise ValueError(
+                f"エピソード[{idx}]の status が不正です: {status!r} (許容: {sorted(ALLOWED_STATUSES)})"
+            )
         title = str(item.get("title") or "").strip()[:80]
         summary = str(item.get("summary") or "").strip()[:360]
-        if not title and not summary:
-            continue
+        if not title or not summary:
+            conn.close()
+            raise ValueError(f"エピソード[{idx}]の title / summary が空です。")
         ep_full = {
             "ep_id": f"ep_{date_str.replace('-', '') or '00000000'}_{short_sid}_{idx:02d}",
             "turn_start": ts,
@@ -513,9 +587,9 @@ def save_external_episodes(
             "date": date_str,
             "project": session["project"],
             "model": session["model"] or session["provider"],
-            "status": str(item.get("status") or "作業・実装").strip(),
-            "title": title or summary[:35],
-            "summary": summary or title,
+            "status": status,
+            "title": title,
+            "summary": summary,
             "keywords": str(item.get("keywords") or "").strip(),
         }
         episodes.append(ep_full)
@@ -523,9 +597,21 @@ def save_external_episodes(
             f"[{ep_full['project']} | {ep_full['status']}] {ep_full['title']}\n{ep_full['summary']}\n{ep_full['keywords']}"
         )
 
-    if not episodes:
+    # Guard against partial window-by-window overwrites or dropped tails
+    max_covered_end = max(ep["turn_end"] for ep in episodes)
+    min_covered_start = min(ep["turn_start"] for ep in episodes)
+    if max_idx >= 3 and max_covered_end < max_idx - 2:
         conn.close()
-        raise ValueError("有効なエピソードが1件もありません。")
+        raise ValueError(
+            f"末尾ターンが未カバーです: 最大 turn_end={max_covered_end} (最終ターン={max_idx})。"
+            "全 window 分を1つの配列にまとめて保存してください。"
+        )
+    if max_idx >= 5 and min_covered_start > 3:
+        conn.close()
+        raise ValueError(
+            f"先頭ターンが未カバーです: 最小 turn_start={min_covered_start}。"
+            "全 window 分を1つの配列にまとめて保存してください。"
+        )
 
     gemini_client = _get_gemini_client(gemini_api_key)
     vecs = embed_texts(gemini_client, embed_inputs, embed_model=embed_model, task_type="RETRIEVAL_DOCUMENT")
