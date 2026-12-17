@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 from typing import Iterator
@@ -12,7 +13,12 @@ import zstandard
 from .db import DEFAULT_DB_PATH, connect, upsert_session_with_turns
 
 HOME = Path.home()
-DEFAULT_CHATGPT_EXPORT = Path(r"C:\workbench\archive\gpt-chat-export\conversations.json")
+_ENV_CHATGPT_EXPORT = os.environ.get("PKB_CHATGPT_EXPORT")
+DEFAULT_CHATGPT_EXPORT = (
+    Path(_ENV_CHATGPT_EXPORT)
+    if _ENV_CHATGPT_EXPORT
+    else Path(r"C:\workbench\archive\gpt-chat-export\conversations.json")
+)
 
 SECRET_PATTERNS = [
     (re.compile(r"sk-[A-Za-z0-9_-]{20,}"), "[REDACTED_KEY]"),
@@ -35,7 +41,7 @@ SECRET_PATTERNS = [
     ),
 ]
 
-DAILY_PKB_TASK_PREFIX = "C:\\workbench\\projects\\personal-knowledge-base の個人ナレッジベースを日次差分更新してください"
+DAILY_PKB_TASK_MARKER = "の個人ナレッジベースを日次差分更新してください"
 CODEX_SKIP_USER_PREFIXES = (
     "# AGENTS.md instructions",
     "<INSTRUCTIONS>",
@@ -408,7 +414,11 @@ def discover_sources() -> list[tuple[str, Path]]:
 
 
 def _is_pkb_daily_task_session(turns: list[dict]) -> bool:
-    return bool(turns and turns[0].get("role") == "user" and str(turns[0].get("content", "")).lstrip().startswith(DAILY_PKB_TASK_PREFIX))
+    return bool(
+        turns
+        and turns[0].get("role") == "user"
+        and DAILY_PKB_TASK_MARKER in str(turns[0].get("content", ""))[:200]
+    )
 
 
 def ingest_recent(
