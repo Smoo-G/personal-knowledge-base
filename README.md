@@ -2,6 +2,8 @@
 
 複数モデル（Claude Code / Codex / Antigravity / ChatGPT Export）のチャットログから、生ログを正本として保持しつつ、段階的開示（FTS5＋ベクトル前段絞り込み → Gemini Decision 2 並列採点 → 一次ログ返却）で検索できるローカル個人ナレッジベース。
 
+詳細な設計思想・アーキテクチャ・実装上の罠と再現ガイドは [DESIGN.md](./DESIGN.md) を参照してください。
+
 ## 環境変数（`.env`）
 
 プロジェクト直下の `.env`（`.gitignore` 済み）または環境変数に設定する。

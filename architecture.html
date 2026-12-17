@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>個人ナレッジベース アーキテクチャ図解</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Noto+Sans+JP:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background: #eef2f6;
+    margin: 0;
+    padding: 0;
+    font-family: "Noto Sans JP", "Segoe UI", "Yu Gothic UI", "Hiragino Kaku Gothic ProN", -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+  .stage {
+    width: 100%;
+    max-width: 1920px;
+    margin: 0 auto;
+  }
+  svg.diagram {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    background: #f8fafc;
+    display: block;
+  }
+  .f-sans { font-family: "Noto Sans JP", "Segoe UI", "Yu Gothic UI", "Hiragino Kaku Gothic ProN", sans-serif; }
+  .f-num  { font-family: "Inter", "Noto Sans JP", sans-serif; font-variant-numeric: tabular-nums; }
+  .f-mono { font-family: "Cascadia Code", "JetBrains Mono", "Consolas", monospace; }
+</style>
+</head>
+<body>
+<div class="stage">
+<svg class="diagram" viewBox="0 0 1920 1080" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- Subtle dot grid background -->
+    <pattern id="dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.1" fill="#cbd5e1" opacity="0.55"/>
+    </pattern>
+
+    <!-- Soft card shadow -->
+    <filter id="shadow-sm" x="-6%" y="-6%" width="112%" height="116%">
+      <feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#0f172a" flood-opacity="0.06"/>
+    </filter>
+    <filter id="shadow-md" x="-8%" y="-8%" width="116%" height="120%">
+      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0f172a" flood-opacity="0.09"/>
+    </filter>
+
+    <!-- Gradients -->
+    <linearGradient id="grad-funnel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ede9fe"/>
+      <stop offset="100%" stop-color="#ddd6fe"/>
+    </linearGradient>
+    <linearGradient id="grad-answer" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4f46e5"/>
+      <stop offset="100%" stop-color="#7c3aed"/>
+    </linearGradient>
+    <linearGradient id="grad-db-top" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="50%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+
+    <!-- Arrow markers -->
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748b"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#7c3aed"/>
+    </marker>
+
+    <!-- Flat UI SVG Icons (no emojis) -->
+    <symbol id="ico-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M12 7v5l3.5 2"/>
+    </symbol>
+    <symbol id="ico-x-circle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M15 9l-6 6M9 9l6 6"/>
+    </symbol>
+    <symbol id="ico-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="4" y="11" width="16" height="10" rx="2"/>
+      <path d="M8 11V7a4 4 0 018 0v4"/>
+    </symbol>
+    <symbol id="ico-split" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3v6"/>
+      <path d="M12 9l-7 7M12 9l7 7M12 9v11"/>
+      <path d="M5 12v4h4M19 12v4h-4"/>
+    </symbol>
+    <symbol id="ico-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 12a9 9 0 10-3.2 6.9"/>
+      <path d="M21 3v6h-6"/>
+    </symbol>
+    <symbol id="ico-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3l8 3.5v5.5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6.5L12 3z"/>
+      <path d="M9 12l2 2 4-4"/>
+    </symbol>
+    <symbol id="ico-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="8" r="4"/>
+      <path d="M4 20c0-3.8 3.6-6.5 8-6.5s8 2.7 8 6.5"/>
+    </symbol>
+    <symbol id="ico-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M3 12h18M12 3a13.5 13.5 0 010 18M12 3a13.5 13.5 0 000 18"/>
+    </symbol>
+    <symbol id="ico-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/>
+    </symbol>
+    <symbol id="ico-check-circle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M8.5 12.5l2.5 2.5 5-5.5"/>
+    </symbol>
+    <symbol id="ico-sparkles" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/>
+      <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/>
+    </symbol>
+    <symbol id="ico-file-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9l-6-6z"/>
+      <path d="M14 3v6h6M8 13h8M8 17h6"/>
+    </symbol>
+
+    <!-- Official Provider SVG Symbols (from C:\workbench\tools\studio\icons) -->
+    <linearGradient gradientUnits="userSpaceOnUse" id="gem-g0" x1="7" x2="11" y1="15.5" y2="12">
+      <stop stop-color="#08B962"/><stop offset="1" stop-color="#08B962" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient gradientUnits="userSpaceOnUse" id="gem-g1" x1="8" x2="11.5" y1="5.5" y2="11">
+      <stop stop-color="#F94543"/><stop offset="1" stop-color="#F94543" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient gradientUnits="userSpaceOnUse" id="gem-g2" x1="3.5" x2="17.5" y1="13.5" y2="12">
+      <stop stop-color="#FABC12"/><stop offset=".46" stop-color="#FABC12" stop-opacity="0"/>
+    </linearGradient>
+    <symbol id="ico-claude" viewBox="0 0 24 24">
+      <path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z" fill="#D97757"/>
+    </symbol>
+    <symbol id="ico-openai" viewBox="0 0 24 24">
+      <path fill="#0f172a" fill-rule="evenodd" d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"/>
+    </symbol>
+    <symbol id="ico-gemini" viewBox="0 0 24 24">
+      <path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="#3186FF"/>
+      <path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="url(#gem-g0)"/>
+      <path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="url(#gem-g1)"/>
+      <path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z" fill="url(#gem-g2)"/>
+    </symbol>
+    <symbol id="ico-t3" viewBox="0 0 24 24">
+      <rect x="1.5" y="1.5" width="21" height="21" rx="5" fill="#0f172a"/>
+      <text x="12" y="16.2" text-anchor="middle" font-family="Segoe UI, Noto Sans JP, sans-serif" font-size="11.5" font-weight="900" fill="#ffffff" letter-spacing="-0.6">T3</text>
+    </symbol>
+  </defs>
+
+  <!-- Canvas Background -->
+  <rect width="1920" height="1080" fill="#f8fafc"/>
+  <rect width="1920" height="1080" fill="url(#dot-grid)"/>
+
+  <!-- ==================== HEADER ==================== -->
+  <g id="header">
+    <rect x="0" y="0" width="1920" height="104" fill="#ffffff"/>
+    <line x1="0" y1="104" x2="1920" y2="104" stroke="#e2e8f0" stroke-width="1.5"/>
+
+    <!-- Title (Clean typography only, no left bar) -->
+    <text x="36" y="50" class="f-sans" font-size="27" font-weight="800" fill="#0f172a" letter-spacing="-0.4">個人ナレッジベース アーキテクチャ図解</text>
+    <text x="36" y="76" class="f-sans" font-size="14" font-weight="500" fill="#64748b">AIとの生ログを「目次・意味ベクトル・正本」へ構造化し、Gemini Decision 2 の高速採点で必要な過去経緯だけを的確に引き出す仕組み</text>
+
+    <!-- 2 Focused KPI Badges (Sharp Inter Numerals, clean spacing with tspan) -->
+    <g transform="translate(1468, 20)">
+      <rect x="0" y="0" width="194" height="64" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+      <text x="18" y="35" class="f-num" font-size="24" font-weight="700" fill="#0f172a">10<tspan dx="2" font-weight="500" fill="#64748b">–</tspan><tspan dx="2">40</tspan><tspan dx="6" class="f-sans" font-size="12.5" font-weight="600" fill="#64748b">回/日</tspan></text>
+      <text x="18" y="53" class="f-sans" font-size="11.5" fill="#64748b">想定検索頻度</text>
+
+      <rect x="208" y="0" width="208" height="64" rx="10" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1.5"/>
+      <text x="226" y="35" class="f-num" font-size="24" font-weight="700" fill="#047857">¥270<tspan dx="2" font-weight="500" fill="#059669">–</tspan><tspan dx="2">540</tspan><tspan dx="5" class="f-sans" font-size="12" font-weight="600" fill="#059669">/月</tspan></text>
+      <text x="226" y="53" class="f-sans" font-size="11.5" fill="#059669">検索コスト目安</text>
+    </g>
+  </g>
+
+  <!-- ==================== ZONE HEADERS (Unified Granularity + Schedule Emphasis) ==================== -->
+  <!-- Zone 1 Header -->
+  <g transform="translate(36, 122)">
+    <rect x="0" y="0" width="584" height="36" rx="18" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.5"/>
+    <circle cx="20" cy="18" r="11" fill="#2563eb"/>
+    <text x="20" y="22.5" text-anchor="middle" class="f-mono" font-size="13" font-weight="800" fill="#ffffff">1</text>
+    <text x="40" y="23" class="f-sans" font-size="14" font-weight="700" fill="#0f172a">蓄積・パーツ分解・ベクトル化</text>
+    <!-- Schedule Pill -->
+    <rect x="424" y="6" width="150" height="24" rx="12" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>
+    <use href="#ico-clock" x="434" y="11" width="14" height="14" color="#2563eb"/>
+    <text x="453" y="22" class="f-sans" font-size="11" font-weight="700" fill="#1d4ed8">毎日 自動定期実行</text>
+  </g>
+
+  <!-- Zone 2 Header -->
+  <g transform="translate(696, 122)">
+    <rect x="0" y="0" width="288" height="36" rx="18" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+    <circle cx="20" cy="18" r="11" fill="#0f172a"/>
+    <text x="20" y="22.5" text-anchor="middle" class="f-mono" font-size="13" font-weight="800" fill="#ffffff">2</text>
+    <text x="40" y="23" class="f-sans" font-size="14" font-weight="700" fill="#0f172a">SQLite 3層ストレージ</text>
+    <text x="272" y="22.5" text-anchor="end" class="f-mono" font-size="11" font-weight="600" fill="#059669">ローカル単一DB</text>
+  </g>
+
+  <!-- Zone 3 Header -->
+  <g transform="translate(1048, 122)">
+    <rect x="0" y="0" width="836" height="36" rx="18" fill="#ffffff" stroke="#ddd6fe" stroke-width="1.5"/>
+    <circle cx="20" cy="18" r="11" fill="#7c3aed"/>
+    <text x="20" y="22.5" text-anchor="middle" class="f-mono" font-size="13" font-weight="800" fill="#ffffff">3</text>
+    <text x="40" y="23" class="f-sans" font-size="14" font-weight="700" fill="#0f172a">並列検索・ファネル採点・一次ログ読み出し</text>
+    <text x="818" y="22.5" text-anchor="end" class="f-mono" font-size="11.5" font-weight="600" fill="#7c3aed">MCP リアルタイム検索</text>
+  </g>
+
+  <!-- ==================== CONNECTORS (BACK LAYER) ==================== -->
+  <g id="connectors-back" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- 1. 4 Providers -> Smooth Bezier Curves (No arrowheads, natural flow) -->
+    <path d="M 184 242 C 212 242, 210 272, 236 272" stroke="#94a3b8" stroke-width="2.2"/>
+    <path d="M 184 328 C 212 328, 210 284, 236 284" stroke="#94a3b8" stroke-width="2.2"/>
+    <path d="M 184 414 C 212 414, 210 296, 236 296" stroke="#94a3b8" stroke-width="2.2"/>
+    <path d="M 184 500 C 212 500, 210 308, 236 308" stroke="#94a3b8" stroke-width="2.2"/>
+
+    <!-- 2. STEP A -> 3 Split Parts (Clear visible arrowhead below pill) -->
+    <line x1="428" y1="400" x2="428" y2="452" stroke="#64748b" stroke-width="2.5" marker-end="url(#arr-slate)"/>
+
+    <!-- 3. 3 Split Parts -> SQLite 3 Layers (Wide straight tail so arrowheads never sit on curves!) -->
+    <!-- Blue (Vector y=530) -> SQLite episodes_vec (y=328), lane x=640, straight tail 648..698 (50px!) -->
+    <path d="M 620 530 L 632 530 Q 640 530, 640 522 L 640 336 Q 640 328, 648 328 L 698 328"
+          stroke="#2563eb" stroke-width="2.8" marker-end="url(#arr-blue)"/>
+    <!-- Amber (L1 y=684) -> SQLite episodes_l1 (y=508), lane x=654, straight tail 662..698 (36px!) -->
+    <path d="M 620 684 L 646 684 Q 654 684, 654 676 L 654 516 Q 654 508, 662 508 L 698 508"
+          stroke="#d97706" stroke-width="2.8" marker-end="url(#arr-amber)"/>
+    <!-- Green (L3 y=820) -> SQLite raw_turns (y=720), lane x=664, straight tail 672..698 (26px!) -->
+    <path d="M 620 820 L 656 820 Q 664 820, 664 812 L 664 728 Q 664 720, 672 720 L 698 720"
+          stroke="#059669" stroke-width="3" marker-end="url(#arr-green)"/>
+
+    <!-- 4. SQLite (Vec + FTS5) -> Stage 1 (300 hits) (Wide straight tail) -->
+    <!-- Blue (y=328) -> Stage 1 (y=490), lane x=1016, straight tail 1024..1052 (28px!) -->
+    <path d="M 980 328 L 1008 328 Q 1016 328, 1016 336 L 1016 482 Q 1016 490, 1024 490 L 1052 490"
+          stroke="#2563eb" stroke-width="2.8" marker-end="url(#arr-blue)"/>
+    <!-- Amber (y=508) -> Stage 1 (y=538), lane x=1004, straight tail 1012..1052 (40px!) -->
+    <path d="M 980 508 L 996 508 Q 1004 508, 1004 516 L 1004 530 Q 1004 538, 1012 538 L 1052 538"
+          stroke="#d97706" stroke-width="2.8" marker-end="url(#arr-amber)"/>
+
+    <!-- 5. Trigger Question -> Parallel Split -->
+    <!-- Upper lane: Trigger -> Web Search -->
+    <line x1="1316" y1="248" x2="1382" y2="248" stroke="#64748b" stroke-width="2.4" stroke-dasharray="6 5" marker-end="url(#arr-slate)"/>
+    <!-- Down to Stage 1 (Personal KB) -->
+    <line x1="1166" y1="306" x2="1166" y2="376" stroke="#2563eb" stroke-width="3" marker-end="url(#arr-blue)"/>
+
+    <!-- 6. Stage 1 (300) -> Stage 2 (Decision 2 Funnel) -->
+    <line x1="1276" y1="518" x2="1322" y2="518" stroke="#7c3aed" stroke-width="3.2" marker-end="url(#arr-purple)"/>
+
+    <!-- 7. KEY VISUAL: Green Bypass Arrow from SQLite raw_turns (L3) -> Stage 3 Primary Log Fetch -->
+    <path d="M 840 812 L 840 912 Q 840 934, 862 934 L 1738 934 Q 1760 934, 1760 912 L 1760 854"
+          stroke="#059669" stroke-width="3.6" stroke-dasharray="10 6" marker-end="url(#arr-green)"/>
+    <!-- Bypass Pill Label -->
+    <rect x="1032" y="916" width="548" height="36" rx="18" fill="#ecfdf5" stroke="#10b981" stroke-width="1.8"/>
+    <use href="#ico-file-text" x="1048" y="925" width="18" height="18" color="#059669"/>
+    <text x="1074" y="939" class="f-sans" font-size="13" font-weight="700" fill="#047857">段階的開示：採用されたIDだけ正本 raw_turns（L3）を無改変で直接読み出す</text>
+  </g>
+
+  <!-- ==================== ZONE 1: INGEST & DECOMPOSE ==================== -->
+  <g id="zone1">
+    <!-- 1-A: 4 Provider Sources -->
+    <text x="42" y="190" class="f-sans" font-size="12" font-weight="700" fill="#64748b">各ツールの生ログ</text>
+
+    <!-- Claude -->
+    <g transform="translate(40, 206)" filter="url(#shadow-sm)">
+      <rect width="144" height="70" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+      <use href="#ico-claude" x="16" y="20" width="30" height="30"/>
+      <text x="58" y="34" class="f-sans" font-size="14" font-weight="700" fill="#0f172a">Claude</text>
+      <text x="58" y="53" class="f-mono" font-size="10.5" fill="#94a3b8">.jsonl</text>
+    </g>
+    <!-- Codex -->
+    <g transform="translate(40, 292)" filter="url(#shadow-sm)">
+      <rect width="144" height="70" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+      <use href="#ico-openai" x="16" y="20" width="30" height="30"/>
+      <text x="58" y="34" class="f-sans" font-size="14" font-weight="700" fill="#0f172a">Codex</text>
+      <text x="58" y="53" class="f-mono" font-size="10.5" fill="#94a3b8">sessions</text>
+    </g>
+    <!-- Antigravity -->
+    <g transform="translate(40, 378)" filter="url(#shadow-sm)">
+      <rect width="144" height="70" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+      <use href="#ico-gemini" x="16" y="20" width="30" height="30"/>
+      <text x="58" y="34" class="f-sans" font-size="14" font-weight="700" fill="#0f172a">Antigravity</text>
+      <text x="58" y="53" class="f-mono" font-size="10.5" fill="#94a3b8">transcript</text>
+    </g>
+    <!-- T3 Code -->
+    <g transform="translate(40, 464)" filter="url(#shadow-sm)">
+      <rect width="144" height="70" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+      <use href="#ico-t3" x="16" y="20" width="30" height="30"/>
+      <text x="58" y="34" class="f-sans" font-size="14" font-weight="700" fill="#0f172a">T3 Code</text>
+      <text x="58" y="53" class="f-mono" font-size="10.5" fill="#94a3b8">threads</text>
+    </g>
+
+    <!-- Emphasized Auto-Schedule Box under providers -->
+    <g transform="translate(40, 558)" filter="url(#shadow-sm)">
+      <rect width="144" height="122" rx="12" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.8"/>
+      <circle cx="72" cy="28" r="14" fill="#2563eb"/>
+      <use href="#ico-clock" x="63" y="19" width="18" height="18" color="#ffffff"/>
+      <text x="72" y="60" text-anchor="middle" class="f-sans" font-size="12" font-weight="800" fill="#1e3a8a">放置で自動蓄積</text>
+      <text x="72" y="79" text-anchor="middle" class="f-sans" font-size="10.8" font-weight="600" fill="#1d4ed8">毎日スケジュール実行</text>
+      <line x1="18" y1="90" x2="126" y2="90" stroke="#bfdbfe" stroke-width="1"/>
+      <text x="72" y="108" text-anchor="middle" class="f-sans" font-size="10.2" fill="#475569">PC停止分も次回追従</text>
+    </g>
+
+    <!-- 1-B: Noise Removal & Normalization Card (Case 2: Local DB Docker+PostgreSQL -> SQLite) -->
+    <g transform="translate(236, 178)" filter="url(#shadow-sm)">
+      <rect width="384" height="222" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+      <rect x="0" y="0" width="384" height="34" rx="14" fill="#f1f5f9"/>
+      <rect x="0" y="20" width="384" height="14" fill="#f1f5f9"/>
+      <text x="16" y="22" class="f-sans" font-size="13" font-weight="700" fill="#0f172a">STEP A · 正規化・ノイズ除去</text>
+      <rect x="272" y="7" width="98" height="20" rx="10" fill="#e2e8f0" stroke="#cbd5e1" stroke-width="1"/>
+      <text x="321" y="21" text-anchor="middle" class="f-sans" font-size="10.2" font-weight="700" fill="#334155">非LLM / 機械処理</text>
+
+      <!-- Dropped bar 1 (Plain Japanese) -->
+      <rect x="16" y="42" width="244" height="22" rx="6" fill="#fef2f2" stroke="#fecaca" stroke-dasharray="4 3"/>
+      <text x="26" y="57" class="f-sans" font-size="10.8" fill="#991b1b" text-decoration="line-through">推論過程 / 巨大な標準出力ログ</text>
+      <use href="#ico-x-circle" x="268" y="46" width="14" height="14" color="#dc2626"/>
+      <text x="286" y="57" class="f-sans" font-size="11" font-weight="700" fill="#dc2626">破棄</text>
+
+      <!-- Masked bar 2 -->
+      <rect x="16" y="70" width="244" height="22" rx="6" fill="#fffbeb" stroke="#fde68a"/>
+      <text x="26" y="85" class="f-mono" font-size="10.5" fill="#92400e">API Key → sk-*** (マスク)</text>
+      <use href="#ico-lock" x="268" y="74" width="14" height="14" color="#d97706"/>
+      <text x="286" y="85" class="f-sans" font-size="11" font-weight="700" fill="#d97706">保護</text>
+
+      <!-- Kept rich conversation bar (Plain Japanese, no "撤退") -->
+      <rect x="16" y="100" width="352" height="110" rx="8" fill="#ecfdf5" stroke="#10b981" stroke-width="1.8"/>
+      <rect x="24" y="108" width="66" height="18" rx="4" fill="#059669"/>
+      <text x="57" y="121" text-anchor="middle" class="f-mono" font-size="10" font-weight="700" fill="#ffffff">生会話 #42</text>
+      <text x="98" y="121" class="f-sans" font-size="11" font-weight="700" fill="#047857">やりとり・経緯をそのまま抽出</text>
+      <text x="26" y="142" class="f-sans" font-size="11.3" font-weight="700" fill="#064e3b">User:「個人アプリで Docker + PostgreSQL を</text>
+      <text x="26" y="159" class="f-sans" font-size="11.3" font-weight="700" fill="#064e3b">立てたけど、毎回起動が重くてメモリを食いすぎる。</text>
+      <text x="26" y="176" class="f-sans" font-size="11.3" font-weight="700" fill="#064e3b">もうやめて、SQLite 1ファイルで統一しよう」</text>
+      <text x="26" y="198" class="f-sans" font-size="10.8" font-weight="600" fill="#047857">AI:「了解です。SQLite 単一ファイル構成で進めます」</text>
+    </g>
+
+    <!-- Label on split arrow (No icon, clean centered pill with visible arrow below) -->
+    <rect x="354" y="408" width="148" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+    <text x="428" y="423" text-anchor="middle" class="f-sans" font-size="11" font-weight="700" fill="#475569">3つのパーツへ構造化</text>
+
+    <!-- 1-C: 3 Decomposed Parts (Unified Soft Header Strip Style, No Left Color Bar) -->
+    <!-- PART 1: Vector (Blue) -->
+    <g transform="translate(236, 456)" filter="url(#shadow-sm)">
+      <rect width="384" height="148" rx="14" fill="#ffffff" stroke="#3b82f6" stroke-width="1.8"/>
+      <rect x="1" y="1" width="382" height="34" rx="13" fill="#eff6ff"/>
+      <rect x="1" y="21" width="382" height="14" fill="#eff6ff"/>
+      <line x1="1" y1="35" x2="383" y2="35" stroke="#dbeafe" stroke-width="1"/>
+      <use href="#ico-gemini" x="14" y="8" width="18" height="18"/>
+      <text x="38" y="22" class="f-sans" font-size="13" font-weight="800" fill="#1d4ed8">意味ベクトル付与</text>
+      <rect x="256" y="7" width="116" height="20" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1"/>
+      <text x="314" y="21" text-anchor="middle" class="f-mono" font-size="10" font-weight="700" fill="#1d4ed8">Gemini Embedding</text>
+
+      <!-- Left: Mini 2D Vector Scatter Map -->
+      <rect x="16" y="44" width="174" height="92" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+      <line x1="28" y1="124" x2="178" y2="124" stroke="#93c5fd" stroke-width="1"/>
+      <line x1="28" y1="54" x2="28" y2="124" stroke="#93c5fd" stroke-width="1"/>
+      <circle cx="114" cy="84" r="30" fill="#3b82f6" opacity="0.12" stroke="#3b82f6" stroke-dasharray="3 2"/>
+      <circle cx="100" cy="76" r="5" fill="#2563eb"/>
+      <text x="108" y="74" class="f-sans" font-size="10" font-weight="700" fill="#1e3a8a">保存先</text>
+      <circle cx="128" cy="96" r="4.5" fill="#3b82f6"/>
+      <text x="135" y="100" class="f-mono" font-size="9.2" fill="#1e40af">SQLite</text>
+      <circle cx="92" cy="100" r="4" fill="#60a5fa"/>
+      <text x="46" y="104" class="f-sans" font-size="9.2" fill="#1e40af">Docker</text>
+      <circle cx="46" cy="64" r="3.5" fill="#94a3b8"/>
+      <text x="52" y="66" class="f-sans" font-size="9" fill="#64748b">別件</text>
+
+      <!-- Right: Vector Bar Graphic -->
+      <text x="202" y="57" class="f-sans" font-size="10.8" font-weight="700" fill="#1e40af">数値ベクトル（意味座標）</text>
+      <g transform="translate(202, 65)">
+        <rect x="0"  y="15" width="12" height="25" rx="2" fill="#2563eb"/>
+        <rect x="16" y="40" width="12" height="15" rx="2" fill="#93c5fd"/>
+        <rect x="32" y="6"  width="12" height="34" rx="2" fill="#1d4ed8"/>
+        <rect x="48" y="21" width="12" height="19" rx="2" fill="#3b82f6"/>
+        <rect x="64" y="40" width="12" height="19" rx="2" fill="#60a5fa"/>
+        <rect x="80" y="11" width="12" height="29" rx="2" fill="#2563eb"/>
+        <rect x="96" y="27" width="12" height="13" rx="2" fill="#93c5fd"/>
+        <rect x="112" y="8" width="12" height="32" rx="2" fill="#1d4ed8"/>
+        <rect x="128" y="40" width="12" height="11" rx="2" fill="#93c5fd"/>
+        <rect x="144" y="17" width="12" height="23" rx="2" fill="#3b82f6"/>
+        <line x1="-2" y1="40" x2="158" y2="40" stroke="#94a3b8" stroke-width="1"/>
+      </g>
+      <text x="202" y="135" class="f-mono" font-size="10" fill="#64748b">[0.82, -0.41, 0.91, 0.54 ...]</text>
+    </g>
+
+    <!-- PART 2: L1 Index (Amber) - Unified Soft Header Strip -->
+    <g transform="translate(236, 620)" filter="url(#shadow-sm)">
+      <rect width="384" height="128" rx="14" fill="#ffffff" stroke="#f59e0b" stroke-width="1.8"/>
+      <rect x="1" y="1" width="382" height="34" rx="13" fill="#fffbeb"/>
+      <rect x="1" y="21" width="382" height="14" fill="#fffbeb"/>
+      <line x1="1" y1="35" x2="383" y2="35" stroke="#fef3c7" stroke-width="1"/>
+      <text x="16" y="22" class="f-sans" font-size="13" font-weight="800" fill="#b45309">軽量目次 ＋ 単語索引化</text>
+      <rect x="274" y="7" width="98" height="20" rx="10" fill="#ffffff" stroke="#fcd34d" stroke-width="1"/>
+      <text x="323" y="21" text-anchor="middle" class="f-sans" font-size="10.2" font-weight="700" fill="#b45309">軽量LLM（差分）</text>
+
+      <!-- Tag chips -->
+      <rect x="16" y="44" width="74" height="22" rx="6" fill="#fef3c7" stroke="#fcd34d"/>
+      <text x="53" y="59" text-anchor="middle" class="f-sans" font-size="10.5" font-weight="700" fill="#92400e">不採用・決定</text>
+      <rect x="96" y="44" width="68" height="22" rx="6" fill="#fef3c7" stroke="#fcd34d"/>
+      <text x="130" y="59" text-anchor="middle" class="f-sans" font-size="10.5" font-weight="700" fill="#92400e">ローカルDB</text>
+      <rect x="170" y="44" width="52" height="22" rx="6" fill="#fef3c7" stroke="#fcd34d"/>
+      <text x="196" y="59" text-anchor="middle" class="f-mono" font-size="10.5" font-weight="700" fill="#92400e">Docker</text>
+      <rect x="228" y="44" width="50" height="22" rx="6" fill="#fef3c7" stroke="#fcd34d"/>
+      <text x="253" y="59" text-anchor="middle" class="f-mono" font-size="10.5" font-weight="700" fill="#92400e">SQLite</text>
+      <text x="368" y="59" text-anchor="end" class="f-sans" font-size="10" font-weight="600" fill="#94a3b8">約100tok圧縮</text>
+
+      <!-- Ultra-compact 1-line pointer summary -->
+      <rect x="16" y="74" width="352" height="42" rx="8" fill="#fffbeb" stroke="#fde68a"/>
+      <text x="26" y="92" class="f-sans" font-size="11.2" font-weight="700" fill="#78350f">要点：Docker+Postgresは重いためやめた → SQLite統一</text>
+      <text x="26" y="108" class="f-sans" font-size="10" font-weight="600" fill="#b45309">参照先：raw_turns（ターン 38〜45）</text>
+    </g>
+
+    <!-- PART 3: Primary Log L3 (Green) - Unified Soft Header Strip -->
+    <g transform="translate(236, 764)" filter="url(#shadow-sm)">
+      <rect width="384" height="114" rx="14" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+      <rect x="1" y="1" width="382" height="34" rx="13" fill="#d1fae5"/>
+      <rect x="1" y="21" width="382" height="14" fill="#d1fae5"/>
+      <line x1="1" y1="35" x2="383" y2="35" stroke="#a7f3d0" stroke-width="1"/>
+      <text x="16" y="22" class="f-sans" font-size="13" font-weight="800" fill="#047857">一次会話ログ（正本）</text>
+      <rect x="274" y="7" width="98" height="20" rx="10" fill="#ffffff" stroke="#6ee7b7" stroke-width="1"/>
+      <text x="323" y="21" text-anchor="middle" class="f-sans" font-size="10.2" font-weight="700" fill="#047857">非LLM / 無改変</text>
+
+      <text x="16" y="57" class="f-sans" font-size="10.8" font-weight="600" fill="#065f46">2026-11-22 · claude-sonnet · ターン 38〜45</text>
+      <text x="16" y="80" class="f-sans" font-size="12" fill="#064e3b">要約せずそのまま保管。検索でヒットしたときだけ</text>
+      <text x="16" y="99" class="f-sans" font-size="12" font-weight="700" fill="#064e3b">この一次会話ログを読み直す。</text>
+    </g>
+  </g>
+
+  <!-- ==================== ZONE 2: SQLITE CENTRAL HUB ==================== -->
+  <g id="zone2" transform="translate(704, 178)">
+    <!-- Outer DB Container -->
+    <rect x="0" y="28" width="276" height="606" rx="18" fill="#ffffff" stroke="#94a3b8" stroke-width="2" filter="url(#shadow-md)"/>
+
+    <!-- Cylinder Cap Header (Plain Japanese name) -->
+    <ellipse cx="138" cy="28" rx="136" ry="22" fill="url(#grad-db-top)"/>
+    <text x="138" y="33" text-anchor="middle" class="f-sans" font-size="13.5" font-weight="800" fill="#ffffff">個人ナレッジDB（SQLite）</text>
+
+    <!-- Layer 1: Semantic Vector (Blue) - Japanese Title Prominent, Table Name Subtle -->
+    <g transform="translate(14, 70)">
+      <rect width="248" height="156" rx="12" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.8"/>
+      <rect x="14" y="12" width="88" height="20" rx="10" fill="#dbeafe"/>
+      <text x="58" y="26" text-anchor="middle" class="f-mono" font-size="10.5" font-weight="700" fill="#1d4ed8">派生物 · Vec</text>
+      <text x="14" y="57" class="f-sans" font-size="15.5" font-weight="800" fill="#1e3a8a">意味ベクトル</text>
+      <text x="14" y="76" class="f-mono" font-size="10.5" font-weight="600" fill="#3b82f6">episodes_vec · L1目次を数値化</text>
+      <text x="14" y="99" class="f-sans" font-size="11.2" fill="#475569">単語が一致しなくても、「保存先」と</text>
+      <text x="14" y="117" class="f-sans" font-size="11.2" fill="#475569">「Docker+SQLite」のように意味が近い</text>
+      <text x="14" y="135" class="f-sans" font-size="11.2" fill="#475569">過去の話題を距離計算で広く拾う。</text>
+    </g>
+
+    <!-- Layer 2: L1 Index + FTS5 (Amber) -->
+    <g transform="translate(14, 242)">
+      <rect width="248" height="156" rx="12" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.8"/>
+      <rect x="14" y="12" width="88" height="20" rx="10" fill="#fef3c7"/>
+      <text x="58" y="26" text-anchor="middle" class="f-mono" font-size="10.5" font-weight="700" fill="#b45309">派生物 · L1</text>
+      <text x="14" y="57" class="f-sans" font-size="15.5" font-weight="800" fill="#78350f">軽量目次 ＆ 全文索引</text>
+      <text x="14" y="76" class="f-mono" font-size="10.5" font-weight="600" fill="#d97706">episodes_l1 + FTS5</text>
+      <text x="14" y="99" class="f-sans" font-size="11.2" fill="#475569">固有名詞・ツール名・エラー文などの</text>
+      <text x="14" y="117" class="f-sans" font-size="11.2" fill="#475569">正確な単語一致をミリ秒で検索し、</text>
+      <text x="14" y="135" class="f-sans" font-size="11.2" fill="#475569">ターン範囲で正本へ紐づける。</text>
+    </g>
+
+    <!-- Rebuild indicator between L1 and L3 -->
+    <g transform="translate(24, 412)">
+      <rect width="228" height="26" rx="13" fill="#f1f5f9" stroke="#cbd5e1"/>
+      <use href="#ico-refresh" x="12" y="6" width="14" height="14" color="#475569"/>
+      <text x="32" y="17" class="f-sans" font-size="11" font-weight="700" fill="#475569">モデル刷新時は正本から再生成</text>
+    </g>
+
+    <!-- Layer 3: Primary Source raw_turns (Green) -->
+    <g transform="translate(14, 452)">
+      <rect width="248" height="166" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="2.8"/>
+      <rect x="14" y="12" width="88" height="20" rx="10" fill="#059669"/>
+      <use href="#ico-shield" x="22" y="16" width="12" height="12" color="#ffffff"/>
+      <text x="38" y="26" class="f-sans" font-size="10.5" font-weight="800" fill="#ffffff">正本 · L3</text>
+      <text x="14" y="60" class="f-sans" font-size="15.5" font-weight="800" fill="#064e3b">一次会話ログ</text>
+      <text x="14" y="79" class="f-mono" font-size="10.5" font-weight="600" fill="#059669">raw_turns · 無改変</text>
+      <text x="14" y="103" class="f-sans" font-size="11.2" fill="#047857">ノイズだけを除いた会話本文と、日時・</text>
+      <text x="14" y="121" class="f-sans" font-size="11.2" fill="#047857">モデル・PJ・ターン番号を完全保持。</text>
+      <text x="14" y="139" class="f-sans" font-size="11.2" fill="#047857">最終判断の根拠と再生成元になる。</text>
+    </g>
+  </g>
+
+  <!-- ==================== ZONE 3: PARALLEL SEARCH & FUNNEL ==================== -->
+  <g id="zone3">
+    <!-- Trigger: Human User Consultation -->
+    <g transform="translate(1056, 178)" filter="url(#shadow-sm)">
+      <rect width="260" height="128" rx="14" fill="#ffffff" stroke="#4f46e5" stroke-width="2"/>
+      <!-- Human User Icon Badge -->
+      <circle cx="30" cy="28" r="16" fill="#eef2ff" stroke="#818cf8" stroke-width="1.5"/>
+      <use href="#ico-user" x="20" y="18" width="20" height="20" color="#4f46e5"/>
+      <text x="54" y="25" class="f-sans" font-size="12.5" font-weight="800" fill="#1e1b4b">ユーザーからの相談</text>
+      <text x="54" y="40" class="f-sans" font-size="10" font-weight="600" fill="#64748b">普段のAIチャットから起動</text>
+
+      <!-- Mini provider logos on top-right -->
+      <use href="#ico-claude" x="178" y="15" width="14" height="14"/>
+      <use href="#ico-openai" x="196" y="15" width="14" height="14"/>
+      <use href="#ico-gemini" x="214" y="15" width="14" height="14"/>
+      <use href="#ico-t3" x="232" y="15" width="14" height="14"/>
+
+      <!-- Speech bubble (Different wording from past log -> Vector shines!) -->
+      <rect x="14" y="50" width="232" height="46" rx="8" fill="#eef2ff"/>
+      <text x="24" y="70" class="f-sans" font-size="12" font-weight="700" fill="#1e1b4b">「新しく作る個人ツールのデータ</text>
+      <text x="24" y="88" class="f-sans" font-size="12" font-weight="700" fill="#1e1b4b">　保存先、どう構成すべき？」</text>
+
+      <!-- Parallel badge -->
+      <use href="#ico-bolt" x="34" y="103" width="14" height="14" color="#4f46e5"/>
+      <text x="52" y="115" class="f-sans" font-size="11" font-weight="700" fill="#4f46e5">Web検索 ＆ 個人KBを並列実行</text>
+    </g>
+
+    <!-- Parallel Lane: Web Search (Aligned horizontally with Stage 3 Web box!) -->
+    <g transform="translate(1388, 206)" filter="url(#shadow-sm)">
+      <rect width="184" height="90" rx="12" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.8" stroke-dasharray="5 3"/>
+      <use href="#ico-globe" x="14" y="14" width="16" height="16" color="#475569"/>
+      <text x="36" y="27" class="f-sans" font-size="12.5" font-weight="800" fill="#475569">Web検索（一般論）</text>
+      <rect x="14" y="38" width="156" height="38" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+      <text x="22" y="55" class="f-sans" font-size="11" font-weight="600" fill="#334155">Docker + PostgreSQL が</text>
+      <text x="22" y="70" class="f-sans" font-size="11" font-weight="600" fill="#334155">拡張性もあり定番</text>
+    </g>
+
+    <!-- Stage 1: Hybrid Pre-filter (300 hits) -->
+    <g transform="translate(1056, 382)" filter="url(#shadow-sm)">
+      <rect width="220" height="278" rx="14" fill="#ffffff" stroke="#3b82f6" stroke-width="2"/>
+      <rect x="0" y="0" width="220" height="34" rx="14" fill="#eff6ff"/>
+      <rect x="0" y="20" width="220" height="14" fill="#eff6ff"/>
+      <text x="14" y="22" class="f-sans" font-size="12.5" font-weight="800" fill="#1d4ed8">1段目 · 前段絞り込み</text>
+
+      <!-- Subtle Candidate Count (Not overly emphasized) -->
+      <text x="110" y="76" text-anchor="middle" class="f-sans" font-size="13" font-weight="600" fill="#475569">候補 <tspan class="f-num" font-size="24" font-weight="700" fill="#1e40af">300</tspan><tspan dx="3" font-size="13" font-weight="600" fill="#475569">件</tspan></text>
+      <text x="110" y="102" text-anchor="middle" class="f-sans" font-size="11.5" font-weight="700" fill="#475569">FTS5（単語）＋ Vec（意味）</text>
+
+      <!-- Dot cloud graphic -->
+      <rect x="18" y="124" width="184" height="96" rx="10" fill="#f8fafc" stroke="#e2e8f0"/>
+      <g opacity="0.85">
+        <circle cx="40" cy="146" r="5" fill="#2563eb"/>
+        <circle cx="62" cy="154" r="4" fill="#d97706"/>
+        <circle cx="84" cy="142" r="5" fill="#2563eb"/>
+        <circle cx="108" cy="158" r="6" fill="#059669" stroke="#ffffff" stroke-width="1.5"/>
+        <circle cx="132" cy="144" r="4" fill="#94a3b8"/>
+        <circle cx="156" cy="156" r="4.5" fill="#d97706"/>
+        <circle cx="178" cy="146" r="4" fill="#94a3b8"/>
+        <circle cx="48" cy="176" r="4" fill="#94a3b8"/>
+        <circle cx="74" cy="182" r="4.5" fill="#2563eb"/>
+        <circle cx="98" cy="174" r="4" fill="#94a3b8"/>
+        <circle cx="124" cy="184" r="4.5" fill="#d97706"/>
+        <circle cx="148" cy="176" r="4" fill="#94a3b8"/>
+        <circle cx="174" cy="182" r="4.5" fill="#2563eb"/>
+        <circle cx="58" cy="202" r="4" fill="#d97706"/>
+        <circle cx="92" cy="204" r="4" fill="#94a3b8"/>
+        <circle cx="136" cy="202" r="4" fill="#2563eb"/>
+        <circle cx="166" cy="204" r="4" fill="#94a3b8"/>
+      </g>
+      <text x="110" y="242" text-anchor="middle" class="f-sans" font-size="11.5" font-weight="700" fill="#334155">漏れなく広く拾う</text>
+      <text x="110" y="262" text-anchor="middle" class="f-mono" font-size="11" fill="#64748b">ローカル 数ms · L1目次のみ</text>
+    </g>
+
+    <!-- Stage 2: Gemini Decision 2 Funnel Scoring (Both PASS and DROP Concrete Examples!) -->
+    <g transform="translate(1328, 326)" filter="url(#shadow-md)">
+      <rect width="256" height="534" rx="16" fill="#ffffff" stroke="#7c3aed" stroke-width="2.2"/>
+      <!-- Header -->
+      <rect x="0" y="0" width="256" height="54" rx="16" fill="#f5f3ff"/>
+      <rect x="0" y="38" width="256" height="16" fill="#f5f3ff"/>
+      <use href="#ico-gemini" x="14" y="12" width="22" height="22"/>
+      <text x="42" y="26" class="f-sans" font-size="14" font-weight="800" fill="#5b21b6">Gemini Decision 2</text>
+      <text x="42" y="44" class="f-mono" font-size="9.8" font-weight="600" fill="#7c3aed">意思決定モデル · 出力$0 · 150–250ms</text>
+
+      <!-- Funnel SVG Graphic -->
+      <polygon points="20,64 236,64 192,130 64,130" fill="url(#grad-funnel)" stroke="#a78bfa" stroke-width="1.5"/>
+      <text x="128" y="86" text-anchor="middle" class="f-sans" font-size="12" font-weight="800" fill="#4c1d95">文章は生成せず高速採点</text>
+      <text x="128" y="104" text-anchor="middle" class="f-sans" font-size="10.2" font-weight="600" fill="#5b21b6">300件のL1を1発で読み</text>
+      <text x="128" y="120" text-anchor="middle" class="f-sans" font-size="10.2" font-weight="600" fill="#5b21b6">「関連度スコア」だけを算出</text>
+
+      <!-- PASS EXAMPLE BOX (Green, Top -> Directly connects to Stage 3 raw_turns!) -->
+      <g transform="translate(14, 142)">
+        <rect width="228" height="184" rx="12" fill="#ecfdf5" stroke="#10b981" stroke-width="2"/>
+        <use href="#ico-check-circle" x="12" y="11" width="16" height="16" color="#059669"/>
+        <text x="33" y="24" class="f-sans" font-size="11.8" font-weight="800" fill="#047857">採用（≥ 0.7）</text>
+        <rect x="136" y="9" width="80" height="20" rx="10" fill="#059669"/>
+        <text x="176" y="23" text-anchor="middle" class="f-sans" font-size="10.2" font-weight="800" fill="#ffffff">1〜数件通過</text>
+
+        <text x="12" y="47" class="f-sans" font-size="11" font-weight="800" fill="#064e3b">例：ローカルDB選定（Docker→SQLite）</text>
+
+        <!-- Threshold line at 0.7 -->
+        <line x1="158" y1="56" x2="158" y2="154" stroke="#ef4444" stroke-width="1.6" stroke-dasharray="4 3"/>
+        <rect x="134" y="156" width="48" height="16" rx="4" fill="#fee2e2"/>
+        <text x="158" y="168" text-anchor="middle" class="f-mono" font-size="9.5" font-weight="800" fill="#dc2626">0.7 採用</text>
+
+        <!-- Bar 1 -->
+        <text x="12" y="76" class="f-sans" font-size="10.8" font-weight="600" fill="#334155">失敗・撤退</text>
+        <rect x="84" y="65" width="104" height="13" rx="6" fill="#d1fae5"/>
+        <rect x="84" y="65" width="98" height="13" rx="6" fill="#059669"/>
+        <text x="194" y="76" class="f-num" font-size="11" font-weight="700" fill="#047857">.94</text>
+
+        <!-- Bar 2 -->
+        <text x="12" y="106" class="f-sans" font-size="10.8" font-weight="600" fill="#334155">決定・制約</text>
+        <rect x="84" y="95" width="104" height="13" rx="6" fill="#d1fae5"/>
+        <rect x="84" y="95" width="92" height="13" rx="6" fill="#10b981"/>
+        <text x="194" y="106" class="f-num" font-size="11" font-weight="700" fill="#047857">.89</text>
+
+        <!-- Bar 3 -->
+        <text x="12" y="136" class="f-sans" font-size="10.8" font-weight="600" fill="#334155">具体知見</text>
+        <rect x="84" y="125" width="104" height="13" rx="6" fill="#d1fae5"/>
+        <rect x="84" y="125" width="79" height="13" rx="6" fill="#34d399"/>
+        <text x="194" y="136" class="f-num" font-size="11" font-weight="700" fill="#047857">.76</text>
+      </g>
+
+      <!-- DROP EXAMPLE BOX (Red, Bottom -> Shows concrete unrelated topic & low scores) -->
+      <g transform="translate(14, 340)">
+        <rect width="228" height="178" rx="12" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.6"/>
+        <use href="#ico-x-circle" x="12" y="11" width="16" height="16" color="#dc2626"/>
+        <text x="33" y="24" class="f-sans" font-size="11.8" font-weight="800" fill="#b91c1c">除外（&lt; 0.7）</text>
+        <rect x="132" y="9" width="84" height="20" rx="10" fill="#fee2e2"/>
+        <text x="174" y="23" text-anchor="middle" class="f-sans" font-size="10" font-weight="700" fill="#b91c1c">約295件足切り</text>
+
+        <text x="12" y="47" class="f-sans" font-size="10.8" font-weight="700" fill="#7f1d1d">例：本番DBバックアップ手順（別件）</text>
+        <text x="12" y="63" class="f-sans" font-size="9.8" fill="#991b1b">※単語「DB」で前段ヒットしたが無関係</text>
+
+        <!-- Threshold line at 0.7 -->
+        <line x1="158" y1="72" x2="158" y2="162" stroke="#ef4444" stroke-width="1.4" stroke-dasharray="4 3" opacity="0.65"/>
+
+        <!-- Bar 1 -->
+        <text x="12" y="92" class="f-sans" font-size="10.5" fill="#64748b">失敗・撤退</text>
+        <rect x="84" y="82" width="104" height="11" rx="5" fill="#fee2e2"/>
+        <rect x="84" y="82" width="8" height="11" rx="5" fill="#f87171"/>
+        <text x="194" y="92" class="f-num" font-size="10.8" font-weight="700" fill="#dc2626">.06</text>
+
+        <!-- Bar 2 -->
+        <text x="12" y="120" class="f-sans" font-size="10.5" fill="#64748b">決定・制約</text>
+        <rect x="84" y="110" width="104" height="11" rx="5" fill="#fee2e2"/>
+        <rect x="84" y="110" width="16" height="11" rx="5" fill="#f87171"/>
+        <text x="194" y="120" class="f-num" font-size="10.8" font-weight="700" fill="#dc2626">.14</text>
+
+        <!-- Bar 3 -->
+        <text x="12" y="148" class="f-sans" font-size="10.5" fill="#64748b">具体知見</text>
+        <rect x="84" y="138" width="104" height="11" rx="5" fill="#fee2e2"/>
+        <rect x="84" y="138" width="13" height="11" rx="5" fill="#f87171"/>
+        <text x="194" y="148" class="f-num" font-size="10.8" font-weight="700" fill="#dc2626">.11</text>
+      </g>
+    </g>
+
+    <!-- Stage 3: Primary Log Fetch + Merge + Final Answer -->
+    <g transform="translate(1636, 178)" filter="url(#shadow-md)">
+      <rect width="248" height="670" rx="16" fill="#ffffff" stroke="#4f46e5" stroke-width="2.2"/>
+      <rect x="0" y="0" width="248" height="38" rx="16" fill="#eef2ff"/>
+      <rect x="0" y="22" width="248" height="16" fill="#eef2ff"/>
+      <text x="124" y="25" text-anchor="middle" class="f-sans" font-size="13.5" font-weight="800" fill="#3730a3">3段目 · 一次ログ取得＆統合</text>
+
+      <!-- Source A: Web Result (y=228..310 in canvas -> aligns directly with Web box y=206..296!) -->
+      <rect x="16" y="50" width="216" height="84" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+      <use href="#ico-globe" x="26" y="60" width="15" height="15" color="#475569"/>
+      <text x="46" y="72" class="f-sans" font-size="11.5" font-weight="800" fill="#475569">Web検索（一般論）</text>
+      <text x="26" y="94" class="f-sans" font-size="11.8" font-weight="600" fill="#1e293b">Docker + PostgreSQL が</text>
+      <text x="26" y="114" class="f-sans" font-size="11.8" font-weight="600" fill="#1e293b">拡張性もあり定番</text>
+
+      <!-- Plus Sign -->
+      <circle cx="124" cy="156" r="14" fill="#eef2ff" stroke="#818cf8" stroke-width="1.5"/>
+      <text x="124" y="162" text-anchor="middle" class="f-mono" font-size="18" font-weight="800" fill="#4f46e5">+</text>
+
+      <!-- Source B: Primary Log from raw_turns (y=356..514 in canvas -> aligns with Decision 2 PASS box!) -->
+      <rect x="16" y="178" width="216" height="158" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+      <rect x="26" y="188" width="124" height="20" rx="10" fill="#059669"/>
+      <use href="#ico-shield" x="32" y="192" width="12" height="12" color="#ffffff"/>
+      <text x="48" y="202" class="f-sans" font-size="10.5" font-weight="800" fill="#ffffff">一次ログ raw_turns</text>
+      <text x="26" y="226" class="f-sans" font-size="10.5" font-weight="700" fill="#047857">2026-11-22 · ターン 38〜45</text>
+      <text x="26" y="248" class="f-sans" font-size="11.5" font-weight="700" fill="#064e3b">「Docker+Postgresは毎回</text>
+      <text x="26" y="266" class="f-sans" font-size="11.5" font-weight="700" fill="#064e3b">重くてメモリを食うので</text>
+      <text x="26" y="284" class="f-sans" font-size="11.5" font-weight="700" fill="#064e3b">やめた。SQLiteで統一する」</text>
+      <text x="26" y="310" class="f-sans" font-size="10.4" fill="#047857">AI：SQLite 1ファイル構成で進行</text>
+
+      <!-- Down arrow to final answer -->
+      <line x1="124" y1="342" x2="124" y2="376" stroke="#4f46e5" stroke-width="3" marker-end="url(#arr-purple)"/>
+
+      <!-- Final Integrated Answer -->
+      <rect x="14" y="386" width="220" height="268" rx="14" fill="url(#grad-answer)"/>
+      <rect x="26" y="402" width="108" height="24" rx="12" fill="rgba(255,255,255,0.2)"/>
+      <use href="#ico-sparkles" x="34" y="407" width="14" height="14" color="#ffffff"/>
+      <text x="54" y="418" class="f-sans" font-size="11.5" font-weight="800" fill="#ffffff">統合回答</text>
+
+      <text x="28" y="452" class="f-sans" font-size="13.2" font-weight="700" fill="#ffffff">一般論では Docker +</text>
+      <text x="28" y="474" class="f-sans" font-size="13.2" font-weight="700" fill="#ffffff">PostgreSQL ですが、</text>
+
+      <rect x="26" y="490" width="196" height="58" rx="8" fill="rgba(255,255,255,0.16)"/>
+      <text x="36" y="512" class="f-sans" font-size="12.2" font-weight="800" fill="#fde047">過去に重すぎてやめた</text>
+      <text x="36" y="533" class="f-sans" font-size="11.8" fill="#f8fafc">という一次経緯を踏まえ、</text>
+
+      <text x="28" y="576" class="f-sans" font-size="13.8" font-weight="800" fill="#ffffff">SQLite 単一ファイル</text>
+      <text x="28" y="598" class="f-sans" font-size="13.8" font-weight="800" fill="#ffffff">構成を優先提案します。</text>
+      <text x="28" y="630" class="f-sans" font-size="10.5" font-weight="600" fill="#c7d2fe">根拠：raw_turns（ターン 38〜45）</text>
+    </g>
+  </g>
+
+  <!-- ==================== CONNECTORS (FRONT LAYER: Direct Box-to-Box Arrows!) ==================== -->
+  <g id="connectors-front" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Direct: Web Search (General) Box -> Stage 3's inner Web Search Box -->
+    <line x1="1572" y1="262" x2="1648" y2="262" stroke="#64748b" stroke-width="2.6" stroke-dasharray="6 4" marker-end="url(#arr-slate)"/>
+
+    <!-- Direct: Decision 2 PASS (Green Box) -> Stage 3's inner raw_turns (Green Box) -->
+    <!-- PASS box right edge: x=1570, y=560 (centered in 468..652). Stage 3 raw_turns left edge: x=1652, y=450 (in 356..514). -->
+    <path d="M 1570 500 L 1648 500" stroke="#059669" stroke-width="3.2" marker-end="url(#arr-green)"/>
+  </g>
+
+  <!-- ==================== FOOTER (3 ALIGNED APPEAL PILLARS) ==================== -->
+  <g id="footer" transform="translate(36, 984)">
+    <!-- Pillar 1 -->
+    <rect x="0" y="0" width="596" height="72" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+    <circle cx="30" cy="36" r="16" fill="#eff6ff"/>
+    <text x="30" y="41" text-anchor="middle" class="f-mono" font-size="14" font-weight="800" fill="#2563eb">1</text>
+    <text x="58" y="29" class="f-sans" font-size="13.5" font-weight="800" fill="#0f172a">生ログを「3層構造化」して正本を守る</text>
+    <text x="58" y="51" class="f-sans" font-size="11.8" fill="#475569">一次ログ（L3）を無改変で保ちつつ目次・ベクトルへ分離。モデル刷新時も正本から再構築可能。</text>
+
+    <!-- Pillar 2 -->
+    <rect x="626" y="0" width="596" height="72" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+    <circle cx="656" cy="36" r="16" fill="#f5f3ff"/>
+    <text x="656" y="41" text-anchor="middle" class="f-mono" font-size="14" font-weight="800" fill="#7c3aed">2</text>
+    <text x="684" y="29" class="f-sans" font-size="13.5" font-weight="800" fill="#0f172a">Decision 2 による高速・非生成の精密判定</text>
+    <text x="684" y="51" class="f-sans" font-size="11.8" fill="#475569">300件の候補を文章生成せずスコアだけで150–250ms・出力$0で足切り。改変や遅延を抑える。</text>
+
+    <!-- Pillar 3 -->
+    <rect x="1252" y="0" width="596" height="72" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+    <circle cx="1282" cy="36" r="16" fill="#ecfdf5"/>
+    <text x="1282" y="41" text-anchor="middle" class="f-mono" font-size="14" font-weight="800" fill="#059669">3</text>
+    <text x="1310" y="29" class="f-sans" font-size="13.5" font-weight="800" fill="#0f172a">並列オンデマンド ＆ ローカル差し替え可</text>
+    <text x="1310" y="51" class="f-sans" font-size="11.8" fill="#475569">常時プロンプトを汚さずWeb検索と並列運用。2段目の判定IF分離で将来のローカル移行にも対応。</text>
+  </g>
+</svg>
+</div>
+</body>
+</html>
