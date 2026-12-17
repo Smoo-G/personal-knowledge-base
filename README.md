@@ -24,7 +24,6 @@
 
 ![個人ナレッジベース アーキテクチャ図解](./architecture.png)
 
-> 元のスタンドアロン HTML 版は [architecture.html](./architecture.html) にあります。
 
 ---
 
